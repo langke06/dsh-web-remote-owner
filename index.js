@@ -628,21 +628,43 @@ export function apply(ctx, rawConfig) {
         socket.pipe(up).pipe(socket)
       })
       const kill = () => { try { up.destroy() } catch { /* ignore */ } try { socket.destroy() } catch { /* ignore */ } }
+      // 登记 upgraded socket：closeAllConnections() 不管它们，必须自己销毁才能释放端口
+      registry.sockets.add(socket)
+      const forget = () => { registry.sockets.delete(socket) }
       up.on('error', kill)
       socket.on('error', kill)
-      socket.on('close', () => { try { up.destroy() } catch { /* ignore */ } })
+      socket.on('close', () => { forget(); try { up.destroy() } catch { /* ignore */ } })
     }
 
     return { handler, onUpgrade }
   }
 
-  const findFreePort = (start, end) => new Promise((resolve, reject) => {
+  /**
+   * 探测端口是否可绑定。插件重启时旧实例的监听可能还差几百毫秒才真正释放，
+   * 直接 listen 会 EADDRINUSE 导致局域网整块失效，所以先等待再退让。
+   */
+  const portFree = (host, port) => new Promise((resolve) => {
+    const s = net.createServer()
+    s.once('error', () => resolve(false))
+    s.once('listening', () => s.close(() => resolve(true)))
+    try { s.listen(port, host) } catch { resolve(false) }
+  })
+
+  const waitPortFree = async (host, port, tries = 10) => {
+    for (let i = 0; i < tries; i++) {
+      if (await portFree(host, port)) return true
+      await sleep(200)
+    }
+    return false
+  }
+
+  const findFreePort = (start, end, host = '127.0.0.1') => new Promise((resolve, reject) => {
     const attempt = (port) => {
-      if (port > end) { reject(new Error(`本地端口 ${start}-${end} 都被占用`)); return }
+      if (port > end) { reject(new Error(`端口 ${start}-${end} 都被占用`)); return }
       const s = net.createServer()
       s.once('error', () => attempt(port + 1))
       s.once('listening', () => { s.close(() => resolve(port)) })
-      s.listen(port, '127.0.0.1')
+      s.listen(port, host)
     }
     attempt(start)
   })
@@ -652,15 +674,30 @@ export function apply(ctx, rawConfig) {
     server.listen(port, host, () => { server.off('error', reject); resolve() })
   })
 
+  let proxyPromise = null
+
+  /**
+   * 建立监听。必须串行：加载时的局域网自启与 connect() 可能同时触发，
+   * 并发会让同一个 server 被 listen 两次，并泄漏一个监听器（端口逐步被占满）。
+   */
   const ensureProxy = async () => {
     if (tunnelServer) return state.tunnelPort
+    if (proxyPromise) return proxyPromise
+    proxyPromise = (async () => {
+    // 回收上一实例遗留的监听（同进程内可跨重载关闭）
+    sweepStaleServers()
+    // 转发目标就是 DSH 自己的 Web 服务；每次重建都重新读取
     state.targetOrigin = ctx.webServer.getOrigin()
-    const port = await findFreePort(cfg.localPortStart, cfg.localPortStart + 20)
+
+    // 隧道代理端口：优先保持 localPortStart 稳定，被真正占用才顺延
+    await waitPortFree('127.0.0.1', cfg.localPortStart)
+    const port = await findFreePort(cfg.localPortStart, cfg.localPortStart + 20, '127.0.0.1')
     const tunnelHandler = createHandler(false)
     tunnelServer = http.createServer(tunnelHandler.handler)
     tunnelServer.on('upgrade', tunnelHandler.onUpgrade)
     tunnelServer.on('clientError', (_e, s) => { try { s.destroy() } catch { /* ignore */ } })
     await listen(tunnelServer, port, '127.0.0.1')
+    registry.servers.add(tunnelServer)
     state.tunnelPort = port
 
     if (cfg.lanEnabled) {
@@ -669,27 +706,46 @@ export function apply(ctx, rawConfig) {
       lanServer.on('upgrade', lanHandler.onUpgrade)
       lanServer.on('clientError', (_e, s) => { try { s.destroy() } catch { /* ignore */ } })
       try {
-        await listen(lanServer, cfg.lanPort, '0.0.0.0')
-        state.lanPort = cfg.lanPort
+        // 旧实例释放较慢时先等待，尽量保住用户配置的端口
+        const free = await waitPortFree('0.0.0.0', cfg.lanPort)
+        const lanPort = free ? cfg.lanPort : await findFreePort(cfg.lanPort + 1, cfg.lanPort + 10, '0.0.0.0')
+        await listen(lanServer, lanPort, '0.0.0.0')
+        registry.servers.add(lanServer)
+        state.lanPort = lanPort
         state.lanLinks = lanAddresses().map(a => ({
           name: a.name,
           address: a.address,
-          url: `http://${a.address}:${cfg.lanPort}/${cfg.lanRequireToken ? `?token=${state.token}` : ''}`,
+          url: `http://${a.address}:${lanPort}/${cfg.lanRequireToken ? `?token=${state.token}` : ''}`,
         }))
+        if (lanPort !== cfg.lanPort) {
+          state.error = `局域网端口 ${cfg.lanPort} 被其他程序占用，已临时改用 ${lanPort}`
+        }
       } catch (e) {
         state.lanPort = null
         state.lanLinks = []
+        if (lanServer) { try { lanServer.close() } catch { /* ignore */ } lanServer = null }
         state.error = `局域网监听失败（端口 ${cfg.lanPort}）：${e?.message || e}`
       }
     }
     return port
+    })()
+    try {
+      return await proxyPromise
+    } finally {
+      proxyPromise = null
+    }
   }
 
   const stopProxy = () => {
+    for (const socket of [...registry.sockets]) {
+      try { socket.destroy() } catch { /* ignore */ }
+      registry.sockets.delete(socket)
+    }
     for (const s of [tunnelServer, lanServer]) {
       if (!s) continue
       try { s.closeAllConnections?.() } catch { /* ignore */ }
       try { s.close() } catch { /* ignore */ }
+      registry.servers.delete(s)
     }
     tunnelServer = null
     lanServer = null
@@ -1080,6 +1136,8 @@ export function apply(ctx, rawConfig) {
     await stopFrpc()
     stopProxy()
     state.connected = false
+    // 给监听器一点时间真正释放端口，避免下一个实例立刻 EADDRINUSE
+    await sleep(150)
   }, 'web-remote-owner: teardown')
 
   // 局域网开关不依赖隧道：开启即监听
@@ -1095,3 +1153,46 @@ export function apply(ctx, rawConfig) {
 }
 
 export default { name, inject, apply }
+
+/**
+ * 跨插件重载的监听器注册表。
+ *
+ * 插件重启时，若 disposer 未被 awaited，旧 http.Server 会继续监听端口，
+ * 反复热重载后端口被逐个占满。这里用 globalThis 保存，保证新实例
+ * 能关掉上一实例遗留的监听（同一进程内全局可见，模块重载也不丢）。
+ */
+const REGISTRY_KEY = Symbol.for('dsh-web-remote-owner.registry')
+const registry = (() => {
+  const existing = globalThis[REGISTRY_KEY]
+  if (existing && typeof existing === 'object' && existing.servers instanceof Set) {
+    if (!(existing.sockets instanceof Set)) existing.sockets = new Set()
+    return existing
+  }
+  const created = { servers: new Set(), sockets: new Set() }
+  globalThis[REGISTRY_KEY] = created
+  return created
+})()
+
+/**
+ * 关闭并移除上一实例遗留的监听器。
+ *
+ * 关键：先销毁 WebSocket 升级后的 socket。Node 的 closeAllConnections()
+ * 不覆盖 upgraded socket（所有权已移交处理器），只要还有一条 WS 长连接，
+ * server.close() 就不会释放端口——这正是反复热重载后端口被逐个占满的原因。
+ */
+export function sweepStaleServers() {
+  let swept = 0
+  for (const socket of [...registry.sockets]) {
+    try { socket.destroy() } catch { /* 已关闭 */ }
+    registry.sockets.delete(socket)
+  }
+  for (const server of [...registry.servers]) {
+    try {
+      server.closeAllConnections?.()
+      server.close()
+      swept++
+    } catch { /* 已关闭 */ }
+    registry.servers.delete(server)
+  }
+  return swept
+}
