@@ -46,6 +46,13 @@ window.__ModuleLoader__.load({
       copyOk: '已复制',
       deployDone: '部署完成，隧道参数已自动回填。',
       deployFail: '部署失败，请查看下方日志。',
+      portConflict: '局域网端口 {want} 被占用，当前临时使用 {got}。',
+      portConflictDown: '局域网端口 {want} 被占用，局域网暂时无法使用。',
+      btnFixPort: '清理并切回 {want}',
+      fixingPort: '正在清理…',
+      fixPortHint: '只会关闭本插件早前版本遗留在该端口上的监听；不会动其他程序，也不会影响 DSH 本身。清理后会重建本地代理并自动重连隧道。',
+      fixPortOk: '已切回端口 {port}，局域网地址已更新，请重新取二维码。',
+      fixPortFail: '清理失败：',
     }
 
     const en = {
@@ -79,6 +86,13 @@ window.__ModuleLoader__.load({
       copyOk: 'Copied',
       deployDone: 'Deployed; tunnel settings filled in automatically.',
       deployFail: 'Deploy failed — see the log below.',
+      portConflict: 'LAN port {want} is taken; using {got} for now.',
+      portConflictDown: 'LAN port {want} is taken; LAN access is unavailable.',
+      btnFixPort: 'Release and switch back to {want}',
+      fixingPort: 'Releasing…',
+      fixPortHint: 'Only closes listeners this plugin left on that port in an earlier version. Other programs are untouched, and DSH itself is not affected. The proxy is rebuilt and the tunnel reconnects afterwards.',
+      fixPortOk: 'Switched back to port {port}; LAN addresses changed, take a new QR code.',
+      fixPortFail: 'Release failed: ',
     }
 
     const CSS = `
@@ -204,6 +218,11 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'frpso-field' + (narrow ? ' narrow' : '') }, h('label', null, label), children)
     }
 
+    /** 极简模板替换：把 {name} 换成 vars[name]。 */
+    function fmt(text, vars) {
+      return String(text).replace(/\{(\w+)\}/g, (_, k) => (vars && vars[k] !== undefined ? String(vars[k]) : ''))
+    }
+
     function Panel(props) {
       const t = props.t || ((k) => zh[k] || k)
       const [d, setD] = useState(null)
@@ -278,6 +297,24 @@ window.__ModuleLoader__.load({
         await api('/web-remote-owner/save', { lanEnabled: !d?.lan?.enabled })
         setTimeout(load, 2500)
       })
+
+      // 配置端口与实际监听端口不一致 = 被占用后顺延
+      const lanWanted = d?.config?.lanPort
+      const lanConflict = Boolean(lan?.enabled && lanWanted && (!lan.port || lan.port !== lanWanted))
+
+      const fixPort = async () => {
+        if (busy) return
+        setBusy('fix'); setMsg(null)
+        try {
+          const r = await api('/web-remote-owner/ports/release', { port: lanWanted })
+          setMsg({ kind: 'ok', text: fmt(t('fixPortOk'), { port: r.port || lanWanted }) })
+        } catch (e) {
+          setMsg({ kind: 'err', text: t('fixPortFail') + e.message })
+        } finally {
+          setBusy('')
+          load()
+        }
+      }
 
       const testServer = () => run('test', async () => {
         const r = await api('/web-remote-owner/server/test', serverForm)
@@ -361,6 +398,19 @@ window.__ModuleLoader__.load({
                 }, t('btnQr')),
                 h('button', { className: 'frpso-btn sm', onClick: () => copy(l.url) }, t('btnCopy')))))
             : lan?.enabled ? h('div', { className: 'frpso-hint' }, t('lanNoLinks')) : null,
+          lanConflict
+            ? h('div', { className: 'frpso-msg warn' },
+              h('div', null, lan.port
+                ? fmt(t('portConflict'), { want: lanWanted, got: lan.port })
+                : fmt(t('portConflictDown'), { want: lanWanted })),
+              h('div', { className: 'frpso-hint', style: { marginTop: '6px' } }, t('fixPortHint')),
+              h('div', { className: 'frpso-row', style: { marginTop: '8px' } },
+                h('button', {
+                  className: 'frpso-btn primary',
+                  disabled: Boolean(busy),
+                  onClick: fixPort,
+                }, busy === 'fix' ? t('fixingPort') : fmt(t('btnFixPort'), { want: lanWanted }))))
+            : null,
           lan?.enabled && !lan.requireToken ? h('div', { className: 'frpso-msg warn' }, t('lanWarn')) : null),
 
         h('div', { className: 'frpso-card' },

@@ -745,8 +745,72 @@ export function apply(ctx, rawConfig) {
     }
   }
 
-  const stopProxy = () => {
-    for (const socket of [...registry.sockets]) {
+  /**
+   * 在进程内找出监听指定端口的 Server 并关闭。
+   *
+   * 适用场景：插件早前版本重启时遗留的监听——它们既不能靠杀进程解决
+   * （会和 DSH 本身同归于尽），也没有闭包引用可以 close。Node 的活动句柄
+   * 表里仍能看到它们，于是可以就地释放端口。
+   * @param port 目标端口
+   * @returns 释放的监听描述
+   */
+  const releaseListeningPort = (port) => {
+    const handles = typeof process._getActiveHandles === 'function' ? process._getActiveHandles() : []
+    const released = []
+    for (const hnd of handles) {
+      try {
+        if (!hnd || typeof hnd.close !== 'function' || typeof hnd.address !== 'function') continue
+        const addr = hnd.address()
+        if (!addr || typeof addr !== 'object' || addr.port !== port) continue
+        try { hnd.closeAllConnections?.() } catch { /* ignore */ }
+        hnd.close()
+        released.push({ address: addr.address, port })
+      } catch { /* 已被其他代码关闭 */ }
+    }
+    return released
+  }
+
+  /** 本插件允许操作端口的白名单：只在自己配置的范围内动手，绝不碰 DSH 自身端口。 */
+  const managedPorts = () => {
+    const set = new Set()
+    for (let i = 0; i <= 20; i++) set.add(cfg.localPortStart + i)
+    for (let i = 0; i <= 10; i++) set.add(cfg.lanPort + i)
+    return set
+  }
+
+  /**
+   * 释放被占用的局域网端口并切回配置值。
+   * 若当前隧道连接着，会重建代理与 frpc（localPort 可能变化，必须重连）。
+   */
+  const releasePortConflict = async (requested) => {
+    const port = Number(requested) || cfg.lanPort
+    const webPort = Number(new URL(ctx.webServer.getOrigin()).port || 80)
+    if (port === webPort) throw new Error(`拒绝操作：端口 ${port} 是 DSH 自身的 Web 端口`)
+    if (!managedPorts().has(port)) throw new Error(`拒绝操作：端口 ${port} 不在本插件管理的范围内`)
+
+    if (port === state.lanPort) return { ok: true, alreadyYours: true, port, info: await info(false) }
+
+    const released = releaseListeningPort(port)
+    const freed = await waitPortFree('0.0.0.0', port, 15)
+    if (!freed) {
+      throw new Error(`端口 ${port} 仍被占用：它可能属于其他程序（不是本插件），请在系统中关闭后重试，或把局域网端口改成别的值`)
+    }
+
+    // 端口已空闲：重建监听（会优先回到配置端口），必要时重连隧道
+    const wasConnected = state.connected
+    await stopFrpc()
+    stopProxy()
+    // 必须显式复位：connect() 是幂等的，看到 connected 为 true 会直接返回，
+    // 而此刻 frpc 已被停掉，不复位就再也不会重连（隧道路由会一直 502）。
+    state.connected = false
+    await ensureProxy()
+    if (wasConnected) await connect()
+    state.error = null
+    state.updatedAt = Date.now()
+    return { ok: true, released: released.length, port, info: await info(false) }
+  }
+
+  const stopProxy = () => {    for (const socket of [...registry.sockets]) {
       try { socket.destroy() } catch { /* ignore */ }
       registry.sockets.delete(socket)
     }
@@ -1095,6 +1159,10 @@ export function apply(ctx, rawConfig) {
       webServer.register({ kind: 'exact', path: '/web-remote-owner/save', auth: 'required', handler: wrap(async (req) => saveConfig(await body(req))) }),
       webServer.register({ kind: 'exact', path: '/web-remote-owner/server/test', auth: 'required', handler: wrap(async (req) => testServer(await body(req))) }),
       webServer.register({ kind: 'exact', path: '/web-remote-owner/server/deploy', auth: 'required', handler: wrap(async (req) => deployServerAction(await body(req))) }),
+      webServer.register({ kind: 'exact', path: '/web-remote-owner/ports/release', auth: 'required', handler: wrap(async (req) => {
+        const b = await body(req)
+        return releasePortConflict(b.port)
+      }) }),
     ]
     return () => { for (const d of disposers) d() }
   }, 'web-remote-owner: panel routes')
@@ -1109,7 +1177,7 @@ export function apply(ctx, rawConfig) {
       parameters: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['info', 'status', 'connect', 'disconnect', 'renew', 'server_test', 'server_deploy', 'configure'], description: '要执行的操作' },
+          action: { type: 'string', enum: ['info', 'status', 'connect', 'disconnect', 'renew', 'server_test', 'server_deploy', 'configure', 'release_port'], description: '要执行的操作；release_port 会关闭本插件早前版本遗留在配置局域网端口上的监听并切回该端口' },
           serverAddr: { type: 'string', description: 'configure：frps 地址' },
           serverPort: { type: 'number', description: 'configure：frpc 连接端口' },
           remotePort: { type: 'number', description: 'configure：公网端口' },
@@ -1117,6 +1185,7 @@ export function apply(ctx, rawConfig) {
           lanEnabled: { type: 'boolean', description: 'configure：是否开启局域网直连' },
           lanPort: { type: 'number', description: 'configure：局域网端口' },
           lanRequireToken: { type: 'boolean', description: 'configure：局域网是否要求令牌' },
+          port: { type: 'number', description: 'release_port：要释放的端口，默认取配置的局域网端口' },
         },
         required: ['action'],
         additionalProperties: false,
@@ -1134,6 +1203,7 @@ export function apply(ctx, rawConfig) {
         if (a === 'renew') return renew()
         if (a === 'server_test') return testServer()
         if (a === 'server_deploy') return deployServerAction()
+        if (a === 'release_port') return releasePortConflict(args.port)
         if (a === 'configure') {
           const pick = {}
           for (const k of CONFIG_KEYS) if (args[k] !== undefined) pick[k] = args[k]
