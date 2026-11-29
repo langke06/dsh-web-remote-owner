@@ -287,10 +287,19 @@ async function probeServer(conn) {
   }
 }
 
-/** 幂等部署 frps；返回 steps 与最终接入参数。 */
-async function deployServer(conn, o) {
+/**
+ * 幂等部署 frps；返回 steps 与最终接入参数。
+ * @param conn 已就绪的 SSH 连接
+ * @param o 部署参数
+ * @param onStep 每完成一步回调（供面板边部署边显示进度）
+ */
+async function deployServer(conn, o, onStep) {
   const steps = []
-  const step = (label, ok, detail = '') => { steps.push({ name: label, ok, detail: String(detail).trim() }); return ok }
+  const step = (label, ok, detail = '') => {
+    steps.push({ name: label, ok, detail: String(detail).trim() })
+    if (typeof onStep === 'function') { try { onStep(steps) } catch { /* 面板已关闭 */ } }
+    return ok
+  }
 
   const probe = await probeServer(conn)
   if (!step('root 权限', probe.isRoot, probe.isRoot ? 'root' : '需要 root 才能写 /etc 与 /usr/local/bin')) return { ok: false, steps }
@@ -1005,6 +1014,9 @@ export function apply(ctx, rawConfig) {
         token: String((override?.frpsToken ?? cfg.frpsToken) || '').trim(),
         frpsVersion: String((override?.frpsVersion ?? cfg.frpsVersion) || '0.72.0').trim(),
         downloadUrl: cfg.frpsDownloadUrl,
+      }, (partial) => {
+        // 边部署边把已完成步骤暴露给面板（面板轮询 info 显示进度）
+        state.server.steps = [...partial]
       }))
       state.server.steps = result.steps
       if (result.ok) {
