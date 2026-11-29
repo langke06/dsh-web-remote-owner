@@ -35,6 +35,8 @@ window.__ModuleLoader__.load({
       deployTitle: '部署 frps 服务端',
       modeLabel: '传输方式',
       modeFrp: '自建服务器（frp）',
+      modeCfQuick: 'Cloudflare Quick · 随机域名',
+      modeCfNamed: 'Cloudflare Named · 固定域名',
       modeCloudflare: 'Cloudflare 隧道（无需服务器）',
       cfTitle: 'Cloudflare Tunnel 设置',
       cfHint: '不需要自己的服务器：cloudflared 会主动连到 Cloudflare，把你的 DSH 暴露成一个公网 HTTPS 地址。令牌校验、Host 改写、WebSocket 转发全部复用现有链路。',
@@ -115,6 +117,8 @@ window.__ModuleLoader__.load({
       deployTitle: 'Deploy frps server',
       modeLabel: 'Transport',
       modeFrp: 'Own server (frp)',
+      modeCfQuick: 'Cloudflare Quick · random hostname',
+      modeCfNamed: 'Cloudflare Named · stable hostname',
       modeCloudflare: 'Cloudflare Tunnel (no server)',
       cfTitle: 'Cloudflare Tunnel settings',
       cfHint: 'No server needed: cloudflared dials out to Cloudflare and exposes this DSH on a public HTTPS URL. Token gate, Host rewrite and WebSocket forwarding all reuse the existing path.',
@@ -179,8 +183,12 @@ window.__ModuleLoader__.load({
 :root{--fs-accent:#3b82f6;--fs-accent-2:#6366f1;--fs-page:#f6f7f9;--fs-card:#ffffff;--fs-sunken:#f2f4f7;--fs-ring:0 0 0 3px rgba(59,130,246,.16);--fs-shadow:0 1px 2px rgba(15,17,21,.05)}
 @media (prefers-color-scheme:dark){:root{--fs-accent:#60a5fa;--fs-accent-2:#818cf8;--fs-page:#0d0f12;--fs-card:#16181c;--fs-sunken:#1e2127;--fs-ring:0 0 0 3px rgba(96,165,250,.2);--fs-shadow:0 1px 2px rgba(0,0,0,.4)}}
 html[data-theme="dark"],html.dark,body.dark{--fs-accent:#60a5fa;--fs-accent-2:#818cf8;--fs-page:#0d0f12;--fs-card:#16181c;--fs-sunken:#1e2127;--fs-ring:0 0 0 3px rgba(96,165,250,.2);--fs-shadow:0 1px 2px rgba(0,0,0,.4)}
-.frpso{height:100%;overflow:auto;color:var(--dsw-alias-label-primary);padding:26px 28px 40px;display:flex;flex-direction:column;gap:16px;max-width:940px;box-sizing:border-box;--fs-r:12px;--fs-mono:ui-monospace,SFMono-Regular,Consolas,monospace;background:var(--fs-page)}
+.frpso{height:100%;overflow:auto;color:var(--dsw-alias-label-primary);padding:26px 28px 40px;display:flex;flex-direction:column;gap:16px;max-width:1560px;box-sizing:border-box;--fs-r:12px;--fs-mono:ui-monospace,SFMono-Regular,Consolas,monospace;background:var(--fs-page)}
+.frpso>*{flex:0 0 auto}
 .frpso *,.frpso-modal,.frpso-modal *,.frpso-mask *{box-sizing:border-box}
+.frpso-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
+.frpso-grid>.frpso-card{min-width:0}
+@media (max-width:900px){.frpso-grid{grid-template-columns:minmax(0,1fr)}}
 
 .frpso-head{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
 .frpso-headtext{flex:1 1 320px;display:flex;flex-direction:column;gap:6px;min-width:0}
@@ -200,8 +208,10 @@ html[data-theme="dark"],html.dark,body.dark{--fs-accent:#60a5fa;--fs-accent-2:#8
 .frpso-hero.busy::before{background:var(--dsw-alias-state-warn-primary)}
 .frpso-hero.err::before{background:var(--dsw-alias-state-error-primary)}
 .frpso-hero::after{content:'';position:absolute;right:-46px;top:-56px;width:168px;height:168px;border-radius:50%;background:radial-gradient(circle,color-mix(in srgb,var(--fs-accent) 20%,transparent) 0%,transparent 70%);pointer-events:none}
-.frpso-hero-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;position:relative;z-index:1}
-.frpso-hero-detail{color:var(--dsw-alias-label-secondary);line-height:1.6;font-family:var(--fs-mono);font-size:11.5px}
+.frpso-hero-main{display:flex;align-items:center;gap:14px;flex-wrap:wrap;position:relative;z-index:1}
+.frpso-hero-status{display:flex;align-items:center;gap:11px;flex-wrap:wrap;flex:1 1 240px;min-width:0}
+.frpso-hero-actions{display:flex;gap:8px;flex-wrap:wrap;margin-left:auto}
+.frpso-hero-detail{color:var(--dsw-alias-label-secondary);line-height:1.6;font-size:var(--fs-r)}
 
 .frpso-pill{display:inline-flex;align-items:center;gap:7px;padding:5px 12px 5px 10px;border-radius:999px;font-size:var(--fs-r);font-weight:600;border:1px solid var(--dsw-alias-border-l1);background:var(--fs-sunken);color:var(--dsw-alias-label-secondary);white-space:nowrap}
 .frpso-pill.on{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 13%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 38%,transparent);color:var(--dsw-alias-state-success-primary)}
@@ -595,22 +605,28 @@ html[data-theme="dark"],html.dark,body.dark{--fs-accent:#60a5fa;--fs-accent-2:#8
             h('button', { className: 'frpso-btn', onClick: () => { setMsg(null); load() } }, t('btnRefresh')))),
 
         h('div', { className: `frpso-hero ${dot}` },
-          h('div', { className: 'frpso-hero-top' },
-            h('span', { className: `frpso-pill ${dot}` },
-              h('span', { className: `frpso-dot ${dot}` }),
-              label),
-            h('span', { style: { flex: 1 } }),
-            h('span', { className: 'frpso-hero-detail' },
-              isCf
-                ? (cf?.hasToken ? `named · ${cf.hostname || '-'}` : 'quick · 随机域名')
-                : (d?.configured ? `${d.config.serverAddr}:${d.config.remotePort}` : t('none')))),
-          d?.error ? h('div', { className: 'frpso-msg err' }, d.error) : null,
+          h('div', { className: 'frpso-hero-main' },
+            h('div', { className: 'frpso-hero-status' },
+              h('span', { className: `frpso-pill ${dot}` },
+                h('span', { className: `frpso-dot ${dot}` }),
+                label),
+              h('span', { className: 'frpso-hero-detail' },
+                isCf
+                  ? (cf?.hasToken ? t('modeCfNamed') : t('modeCfQuick'))
+                  : t('modeFrp'))),
+            h('div', { className: 'frpso-hero-actions' },
+              connecting
+                ? h('button', { className: 'frpso-btn', disabled: true }, t('busy'))
+                : connected
+                  ? h('button', { className: 'frpso-btn danger', disabled: Boolean(busy), onClick: () => run('dc', async () => { setD(await api('/web-remote-owner/disconnect')) }) }, t('btnDisconnect'))
+                  : h('button', { className: 'frpso-btn primary', disabled: Boolean(busy) || !d?.configured, onClick: () => run('cc', async () => { setD(await api('/web-remote-owner/connect')) }) }, t('btnConnect')),
+              h('button', { className: 'frpso-btn', disabled: Boolean(busy), onClick: () => run('rn', async () => { setD(await api('/web-remote-owner/renew')) }) }, t('btnRenew')))),
           h('div', { className: 'frpso-kv' },
             h('div', { className: 'item' },
               h('span', { className: 'k' }, isCf ? 'CF' : 'frps'),
               h('span', { className: 'v' },
                 isCf
-                  ? (cf?.hasToken ? 'named' : 'quick')
+                  ? (cf?.hasToken ? (cf.hostname || 'named') : 'quick')
                   : (d?.configured ? `${d.config.serverAddr}:${d.config.remotePort}` : '—'))),
             h('div', { className: 'item' },
               h('span', { className: 'k' }, 'proxy'),
@@ -619,15 +635,10 @@ html[data-theme="dark"],html.dark,body.dark{--fs-accent:#60a5fa;--fs-accent-2:#8
               h('span', { className: 'k' }, 'target'),
               h('span', { className: 'v' }, d?.targetOrigin ? d.targetOrigin.replace('http://', '') : '—'))),
           isCf && !cf?.hasToken ? h('div', { className: 'frpso-hint' }, t('cfQuickHint')) : null,
-          h('div', { className: 'frpso-row' },
-            connecting
-              ? h('button', { className: 'frpso-btn', disabled: true }, t('busy'))
-              : connected
-                ? h('button', { className: 'frpso-btn danger', disabled: Boolean(busy), onClick: () => run('dc', async () => { setD(await api('/web-remote-owner/disconnect')) }) }, t('btnDisconnect'))
-                : h('button', { className: 'frpso-btn primary', disabled: Boolean(busy) || !d?.configured, onClick: () => run('cc', async () => { setD(await api('/web-remote-owner/connect')) }) }, t('btnConnect')),
-            h('button', { className: 'frpso-btn', disabled: Boolean(busy), onClick: () => run('rn', async () => { setD(await api('/web-remote-owner/renew')) }) }, t('btnRenew'))),
+          d?.error ? h('div', { className: 'frpso-msg err' }, d.error) : null,
           msg ? h('div', { className: `frpso-msg ${msg.kind}` }, msg.text) : null),
 
+        h('div', { className: 'frpso-grid' },
         connected && d.url
           ? h('div', { className: 'frpso-card' },
             h('div', { className: 'frpso-cardtitle' }, t('publicUrl')),
@@ -695,7 +706,7 @@ html[data-theme="dark"],html.dark,body.dark{--fs-accent:#60a5fa;--fs-accent-2:#8
           ? h('div', { className: 'frpso-card' },
             h('div', { className: 'frpso-cardtitle' }, t('cardLogs')),
             h('pre', { className: 'frpso-pre' }, d.logs.split('\n').slice(-16).join('\n')))
-          : null,
+          : null),
 
         // ---- 二维码弹窗 ----
         modal && modal.kind === 'qr'
