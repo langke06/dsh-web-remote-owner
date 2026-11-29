@@ -176,62 +176,109 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
-.frpso{height:100%;overflow:auto;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);padding:21px 24px;display:flex;flex-direction:column;gap:14px;max-width:880px;box-sizing:border-box}
-.frpso *{box-sizing:border-box}
-.frpso-head{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap}
-.frpso-headtext{flex:1 1 320px;display:flex;flex-direction:column;gap:4px}
-.frpso-head h2{font-size:16px;font-weight:600;margin:0}
-.frpso-sub{font-size:12px;color:var(--dsw-alias-label-secondary);line-height:1.6}
-.frpso-actions{display:flex;gap:8px;flex-wrap:wrap}
-.frpso-card{background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l1);border-radius:10px;padding:14px 15px;display:flex;flex-direction:column;gap:11px}
-.frpso-card.focus{border-color:var(--dsw-alias-brand-primary)}
-.frpso-cardtitle{font-size:13px;font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.frpso-row{display:flex;gap:9px;flex-wrap:wrap;align-items:flex-end}
-.frpso-field{display:flex;flex-direction:column;gap:4px;flex:1 1 150px;min-width:120px}
-.frpso-field.narrow{flex:0 0 100px;min-width:96px}
-.frpso-field>label{font-size:12px;color:var(--dsw-alias-label-secondary)}
-.frpso-input{background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-primary);border-radius:6px;padding:7px 10px;font-size:13px;width:100%;outline:none}
-.frpso-input.mono{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12px}
-.frpso-input:focus{border-color:var(--dsw-alias-brand-primary)}
-.frpso-btn{border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);border-radius:6px;padding:7px 13px;font-size:12px;cursor:pointer;flex:0 0 auto}
-.frpso-btn:hover:not(:disabled){border-color:var(--dsw-alias-brand-primary)}
-.frpso-btn.primary{background:var(--dsw-alias-brand-primary);border-color:var(--dsw-alias-brand-primary);color:#fff}
-.frpso-btn.danger:hover:not(:disabled){border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary)}
-.frpso-btn.sm{padding:4px 9px;font-size:11.5px}
-.frpso-btn:disabled{opacity:.55;cursor:default}
-.frpso-status{display:flex;align-items:center;gap:9px;font-size:13px;font-weight:600}
-.frpso-dot{width:9px;height:9px;border-radius:50%;flex:0 0 auto}
-.frpso-dot.on{background:var(--dsw-alias-state-success-primary)}
-.frpso-dot.off{background:var(--dsw-alias-state-idle-primary)}
-.frpso-dot.busy{background:var(--dsw-alias-state-warn-primary)}
-.frpso-dot.err{background:var(--dsw-alias-state-error-primary)}
-.frpso-msg{border-radius:8px;padding:9px 12px;font-size:12px;line-height:1.6}
-.frpso-msg.err{border:1px solid var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary);white-space:pre-wrap;word-break:break-word}
-.frpso-msg.ok{border:1px solid var(--dsw-alias-state-success-primary);color:var(--dsw-alias-state-success-primary)}
-.frpso-msg.warn{border:1px solid var(--dsw-alias-state-warn-primary);color:var(--dsw-alias-state-warn-primary)}
-.frpso-kv{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px}
-.frpso-kv .k{color:var(--dsw-alias-label-secondary)}
-.frpso-kv .v{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;word-break:break-all}
-.frpso-hint{font-size:12px;color:var(--dsw-alias-label-secondary);line-height:1.6}
-.frpso-pre{background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:10px 12px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px;white-space:pre-wrap;word-break:break-all;max-height:260px;overflow:auto;margin:0;color:var(--dsw-alias-label-secondary)}
-.frpso-lanrow{display:flex;gap:8px;align-items:center;font-size:12px;flex-wrap:wrap}
-.frpso-lanrow .tag{flex:0 0 auto;color:var(--dsw-alias-label-secondary);min-width:120px}
-.frpso-lanrow .addr{flex:1 1 200px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;word-break:break-all}
-.frpso-step{display:flex;gap:9px;font-size:12px;padding:4px 0;line-height:1.5;border-bottom:1px dashed var(--dsw-alias-border-l1)}
-.frpso-step:last-child{border-bottom:none}
-.frpso-step .n{flex:0 0 118px;font-weight:600}
-.frpso-step .d{color:var(--dsw-alias-label-secondary);word-break:break-all}
-.frpso-check{display:flex;gap:8px;align-items:center;font-size:13px;cursor:pointer;padding-bottom:2px}
-.frpso-mask{position:fixed;inset:0;background:rgba(8,10,14,.58);display:flex;align-items:center;justify-content:center;z-index:2147483000;padding:24px}
-.frpso-modal{background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);border-radius:12px;box-shadow:0 18px 48px rgba(0,0,0,.42);width:min(560px,100%);max-height:86vh;display:flex;flex-direction:column;overflow:hidden}
-.frpso-modal.wide{width:min(680px,100%)}
-.frpso-modal-head{display:flex;align-items:center;gap:10px;padding:13px 16px;border-bottom:1px solid var(--dsw-alias-border-l1);font-size:13px;font-weight:600}
+:root{--fs-accent:#3b82f6;--fs-accent-2:#6366f1;--fs-page:#f6f7f9;--fs-card:#ffffff;--fs-sunken:#f2f4f7;--fs-ring:0 0 0 3px rgba(59,130,246,.16);--fs-shadow:0 1px 2px rgba(15,17,21,.05)}
+@media (prefers-color-scheme:dark){:root{--fs-accent:#60a5fa;--fs-accent-2:#818cf8;--fs-page:#0d0f12;--fs-card:#16181c;--fs-sunken:#1e2127;--fs-ring:0 0 0 3px rgba(96,165,250,.2);--fs-shadow:0 1px 2px rgba(0,0,0,.4)}}
+html[data-theme="dark"],html.dark,body.dark{--fs-accent:#60a5fa;--fs-accent-2:#818cf8;--fs-page:#0d0f12;--fs-card:#16181c;--fs-sunken:#1e2127;--fs-ring:0 0 0 3px rgba(96,165,250,.2);--fs-shadow:0 1px 2px rgba(0,0,0,.4)}
+.frpso{height:100%;overflow:auto;color:var(--dsw-alias-label-primary);padding:26px 28px 40px;display:flex;flex-direction:column;gap:16px;max-width:940px;box-sizing:border-box;--fs-r:12px;--fs-mono:ui-monospace,SFMono-Regular,Consolas,monospace;background:var(--fs-page)}
+.frpso *,.frpso-modal,.frpso-modal *,.frpso-mask *{box-sizing:border-box}
+
+.frpso-head{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+.frpso-headtext{flex:1 1 320px;display:flex;flex-direction:column;gap:6px;min-width:0}
+.frpso-head h2{font-size:18px;font-weight:650;margin:0;letter-spacing:-.012em;line-height:1.3}
+.frpso-sub{font-size:var(--fs-r);color:var(--dsw-alias-label-secondary);line-height:1.65}
+.frpso-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+
+.frpso-card{background:var(--fs-card);border:1px solid var(--dsw-alias-border-l1);border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:13px;transition:border-color .16s ease,box-shadow .16s ease;box-shadow:var(--fs-shadow)}
+.frpso-card.focus{border-color:color-mix(in srgb,var(--fs-accent) 58%,var(--dsw-alias-border-l1));box-shadow:0 0 0 3px color-mix(in srgb,var(--fs-accent) 10%,transparent),var(--fs-shadow)}
+.frpso-cardtitle{font-size:13px;font-weight:650;display:flex;align-items:center;gap:9px;flex-wrap:wrap;letter-spacing:.005em}
+.frpso-cardtitle::before{content:'';width:3px;height:13px;border-radius:2px;background:var(--fs-accent);flex:0 0 auto}
+.frpso-cardtitle.plain::before{display:none}
+
+.frpso-hero{position:relative;border:1px solid var(--dsw-alias-border-l1);border-radius:14px;padding:16px 18px;display:flex;flex-direction:column;gap:14px;overflow:hidden;background:linear-gradient(135deg,color-mix(in srgb,var(--fs-accent) 13%,var(--fs-card)) 0%,color-mix(in srgb,var(--fs-accent-2) 6%,var(--fs-card)) 42%,var(--fs-card) 72%);box-shadow:var(--fs-shadow)}
+.frpso-hero::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--dsw-alias-state-idle-primary)}
+.frpso-hero.on::before{background:var(--dsw-alias-state-success-primary)}
+.frpso-hero.busy::before{background:var(--dsw-alias-state-warn-primary)}
+.frpso-hero.err::before{background:var(--dsw-alias-state-error-primary)}
+.frpso-hero::after{content:'';position:absolute;right:-46px;top:-56px;width:168px;height:168px;border-radius:50%;background:radial-gradient(circle,color-mix(in srgb,var(--fs-accent) 20%,transparent) 0%,transparent 70%);pointer-events:none}
+.frpso-hero-top{display:flex;align-items:center;gap:12px;flex-wrap:wrap;position:relative;z-index:1}
+.frpso-hero-detail{color:var(--dsw-alias-label-secondary);line-height:1.6;font-family:var(--fs-mono);font-size:11.5px}
+
+.frpso-pill{display:inline-flex;align-items:center;gap:7px;padding:5px 12px 5px 10px;border-radius:999px;font-size:var(--fs-r);font-weight:600;border:1px solid var(--dsw-alias-border-l1);background:var(--fs-sunken);color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.frpso-pill.on{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 13%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 38%,transparent);color:var(--dsw-alias-state-success-primary)}
+.frpso-pill.busy{background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 13%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 38%,transparent);color:var(--dsw-alias-state-warn-primary)}
+.frpso-pill.err{background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 12%,transparent);border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 38%,transparent);color:var(--dsw-alias-state-error-primary)}
+.frpso-status{display:inline-flex;align-items:center;gap:9px;font-size:13px;font-weight:600}
+.frpso-dot{width:8px;height:8px;border-radius:50%;flex:0 0 auto;background:var(--dsw-alias-state-idle-primary)}
+.frpso-dot.on{background:var(--dsw-alias-state-success-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-state-success-primary) 20%,transparent)}
+.frpso-dot.busy{background:var(--dsw-alias-state-warn-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-state-warn-primary) 20%,transparent)}
+.frpso-dot.err{background:var(--dsw-alias-state-error-primary);box-shadow:0 0 0 3px color-mix(in srgb,var(--dsw-alias-state-error-primary) 20%,transparent)}
+
+.frpso-kv{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:9px 22px}
+.frpso-kv .item{display:grid;grid-template-columns:58px minmax(0,1fr);gap:10px;align-items:baseline;font-size:var(--fs-r);min-width:0}
+.frpso-kv .k{color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.frpso-kv .v{font-family:var(--fs-mono);font-size:11.5px;word-break:break-all;line-height:1.5}
+.frpso-kv .item.wide{grid-column:1/-1;grid-template-columns:78px minmax(0,1fr)}
+
+.frpso-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:13px 15px;align-items:start}
+.frpso-form.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+@media (max-width:520px){.frpso-form.two{grid-template-columns:minmax(0,1fr)}}
+.frpso-row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+.frpso-field{display:flex;flex-direction:column;gap:5px;min-width:0}
+.frpso-field>label{font-size:11.5px;font-weight:500;color:var(--dsw-alias-label-secondary);letter-spacing:.005em;line-height:1.4}
+.frpso-input{background:var(--fs-sunken);border:1px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-primary);border-radius:8px;padding:8px 11px;font-size:12.5px;width:100%;outline:none;transition:border-color .14s ease,box-shadow .14s ease;line-height:1.5}
+.frpso-input:hover:not(:disabled):not(:focus){border-color:color-mix(in srgb,var(--fs-accent) 45%,var(--dsw-alias-border-l1))}
+.frpso-input:focus{border-color:var(--fs-accent);box-shadow:var(--fs-ring)}
+.frpso-input.mono{font-family:var(--fs-mono);font-size:11.5px}
+.frpso-input:disabled{opacity:.6;cursor:default}
+
+.frpso-btn{border:1px solid var(--dsw-alias-border-l2);background:var(--fs-card);color:var(--dsw-alias-label-primary);border-radius:8px;padding:8px 14px;font-size:var(--fs-r);font-weight:500;cursor:pointer;flex:0 0 auto;transition:background .14s ease,border-color .14s ease,color .14s ease,transform .1s ease;line-height:1.4;white-space:nowrap}
+.frpso-btn:hover:not(:disabled){border-color:color-mix(in srgb,var(--fs-accent) 60%,var(--dsw-alias-border-l2));background:color-mix(in srgb,var(--fs-accent) 8%,var(--fs-card))}
+.frpso-btn:active:not(:disabled){transform:translateY(1px)}
+.frpso-btn.primary{background:var(--fs-accent);border-color:var(--fs-accent);color:#fff;font-weight:600;box-shadow:0 1px 2px rgba(59,130,246,.3)}
+.frpso-btn.primary:hover:not(:disabled){background:color-mix(in srgb,var(--fs-accent) 86%,#000);border-color:var(--fs-accent);color:#fff}
+.frpso-btn.danger:hover:not(:disabled){border-color:var(--dsw-alias-state-error-primary);color:var(--dsw-alias-state-error-primary);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 8%,var(--fs-card))}
+.frpso-btn.sm{padding:5px 10px;font-size:11.5px;border-radius:7px}
+.frpso-btn:disabled{opacity:.5;cursor:default;box-shadow:none}
+
+.frpso-msg{border-radius:9px;padding:10px 13px;font-size:var(--fs-r);line-height:1.62;border:1px solid transparent}
+.frpso-msg.err{border-color:color-mix(in srgb,var(--dsw-alias-state-error-primary) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-error-primary) 9%,transparent);color:var(--dsw-alias-state-error-primary);white-space:pre-wrap;word-break:break-word}
+.frpso-msg.ok{border-color:color-mix(in srgb,var(--dsw-alias-state-success-primary) 40%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 9%,transparent);color:var(--dsw-alias-state-success-primary)}
+.frpso-msg.warn{border-color:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 42%,transparent);background:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 10%,transparent);color:var(--dsw-alias-state-warn-primary)}
+.frpso-hint{font-size:var(--fs-r);color:var(--dsw-alias-label-secondary);line-height:1.65}
+.frpso-pre{background:var(--fs-sunken);border:1px solid var(--dsw-alias-border-l1);border-radius:9px;padding:11px 13px;font-family:var(--fs-mono);font-size:11.5px;white-space:pre-wrap;word-break:break-all;max-height:260px;overflow:auto;margin:0;color:var(--dsw-alias-label-secondary);line-height:1.6}
+
+.frpso-lanrow{display:grid;grid-template-columns:172px minmax(0,1fr) auto;gap:12px;align-items:center;padding:9px 0;font-size:var(--fs-r);border-bottom:1px dashed var(--dsw-alias-border-l1)}
+.frpso-lanrow:last-child{border-bottom-color:transparent}
+.frpso-lanrow .tag{color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.frpso-lanrow .tag b{color:var(--dsw-alias-label-primary);font-weight:600}
+.frpso-lanrow .addr{font-family:var(--fs-mono);font-size:11.5px;word-break:break-all;min-width:0}
+.frpso-lanrow .act{display:flex;gap:6px;flex:0 0 auto}
+@media (max-width:600px){.frpso-lanrow{grid-template-columns:minmax(0,1fr) auto}.frpso-lanrow .tag{grid-column:1/-1}}
+
+.frpso-step{display:grid;grid-template-columns:9px 116px minmax(0,1fr);gap:11px;align-items:baseline;font-size:var(--fs-r);padding:8px 0;line-height:1.55;border-bottom:1px dashed var(--dsw-alias-border-l1)}
+.frpso-step:last-child{border-bottom-color:transparent}
+.frpso-step .n{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.frpso-step .d{color:var(--dsw-alias-label-secondary);word-break:break-all;min-width:0}
+
+.frpso-checks{display:flex;gap:8px;flex-wrap:wrap}
+.frpso-check{display:inline-flex;gap:8px;align-items:center;font-size:var(--fs-r);cursor:pointer;padding:5px 11px 5px 9px;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;background:var(--fs-sunken);transition:border-color .14s ease,background .14s ease;user-select:none;max-width:100%}
+.frpso-check:hover{border-color:color-mix(in srgb,var(--fs-accent) 50%,var(--dsw-alias-border-l1))}
+.frpso-check:has(input:checked){border-color:color-mix(in srgb,var(--fs-accent) 62%,transparent);background:color-mix(in srgb,var(--fs-accent) 11%,transparent);color:var(--dsw-alias-label-primary)}
+.frpso-check input{accent-color:var(--fs-accent);cursor:pointer;margin:0}
+
+.frpso-mask{position:fixed;inset:0;background:rgba(8,10,14,.52);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;z-index:2147483000;padding:24px;animation:frpso-fade .14s ease}
+@keyframes frpso-fade{from{opacity:0}to{opacity:1}}
+.frpso-modal{background:var(--fs-card);border:1px solid var(--dsw-alias-border-l2);border-radius:16px;box-shadow:0 24px 64px rgba(0,0,0,.46),0 2px 8px rgba(0,0,0,.2);width:min(560px,100%);max-height:86vh;display:flex;flex-direction:column;overflow:hidden;animation:frpso-pop .16s cubic-bezier(.2,.9,.3,1)}
+@keyframes frpso-pop{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}
+.frpso-modal.wide{width:min(700px,100%)}
+.frpso-modal-head{display:flex;align-items:center;gap:10px;padding:15px 18px;border-bottom:1px solid var(--dsw-alias-border-l1);font-size:14px;font-weight:650;background:linear-gradient(180deg,color-mix(in srgb,var(--fs-accent) 9%,transparent),transparent)}
 .frpso-modal-head .sp{flex:1}
-.frpso-x{border:none;background:transparent;color:var(--dsw-alias-label-secondary);font-size:20px;line-height:1;cursor:pointer;padding:0 2px}
-.frpso-x:hover{color:var(--dsw-alias-label-primary)}
-.frpso-modal-body{padding:15px 16px;display:flex;flex-direction:column;gap:12px;overflow:auto;min-height:0}
-.frpso-qrbig{display:flex;justify-content:center;padding:4px 0}
-.frpso-qrbig img{width:260px;height:260px;border-radius:10px;background:#fff;padding:10px}
+.frpso-x{border:none;background:transparent;color:var(--dsw-alias-label-secondary);font-size:21px;line-height:1;cursor:pointer;padding:0 4px;border-radius:6px;transition:color .14s ease,background .14s ease}
+.frpso-x:hover{color:var(--dsw-alias-label-primary);background:var(--fs-sunken)}
+.frpso-modal-body{padding:17px 18px 19px;display:flex;flex-direction:column;gap:14px;overflow:auto;min-height:0}
+.frpso-qrbig{display:flex;justify-content:center;padding:6px 0}
+.frpso-qrbig img{width:262px;height:262px;border-radius:12px;background:#fff;padding:11px;box-shadow:0 2px 10px rgba(0,0,0,.14),0 0 0 1px rgba(15,17,21,.06)}
+.frpso-empty{display:flex;flex-direction:column;align-items:center;gap:7px;padding:22px 12px;color:var(--dsw-alias-label-secondary);font-size:var(--fs-r);text-align:center;line-height:1.6}
 `
 
     async function api(path, body) {
@@ -547,17 +594,30 @@ window.__ModuleLoader__.load({
             h('button', { className: 'frpso-btn', onClick: () => { setModal({ kind: 'push' }); setMsg(null) } }, t('btnPush')),
             h('button', { className: 'frpso-btn', onClick: () => { setMsg(null); load() } }, t('btnRefresh')))),
 
-        h('div', { className: 'frpso-card' },
-          h('div', { className: 'frpso-status' }, h('span', { className: `frpso-dot ${dot}` }), h('span', null, label)),
-          d?.error ? h('div', { className: 'frpso-msg err' }, d.error) : null,
-          h('div', { className: 'frpso-kv' },
-            h('span', { className: 'k' }, isCf ? 'Cloudflare:' : 'frps:'),
-            h('span', { className: 'v' },
+        h('div', { className: `frpso-hero ${dot}` },
+          h('div', { className: 'frpso-hero-top' },
+            h('span', { className: `frpso-pill ${dot}` },
+              h('span', { className: `frpso-dot ${dot}` }),
+              label),
+            h('span', { style: { flex: 1 } }),
+            h('span', { className: 'frpso-hero-detail' },
               isCf
                 ? (cf?.hasToken ? `named · ${cf.hostname || '-'}` : 'quick · 随机域名')
-                : (d?.configured ? `${d.config.serverAddr}:${d.config.remotePort}` : t('none'))),
-            h('span', { className: 'k' }, 'proxy:'),
-            h('span', { className: 'v' }, d?.tunnelPort ? String(d.tunnelPort) : '-')),
+                : (d?.configured ? `${d.config.serverAddr}:${d.config.remotePort}` : t('none')))),
+          d?.error ? h('div', { className: 'frpso-msg err' }, d.error) : null,
+          h('div', { className: 'frpso-kv' },
+            h('div', { className: 'item' },
+              h('span', { className: 'k' }, isCf ? 'CF' : 'frps'),
+              h('span', { className: 'v' },
+                isCf
+                  ? (cf?.hasToken ? 'named' : 'quick')
+                  : (d?.configured ? `${d.config.serverAddr}:${d.config.remotePort}` : '—'))),
+            h('div', { className: 'item' },
+              h('span', { className: 'k' }, 'proxy'),
+              h('span', { className: 'v' }, d?.tunnelPort ? `127.0.0.1:${d.tunnelPort}` : '—')),
+            h('div', { className: 'item' },
+              h('span', { className: 'k' }, 'target'),
+              h('span', { className: 'v' }, d?.targetOrigin ? d.targetOrigin.replace('http://', '') : '—'))),
           isCf && !cf?.hasToken ? h('div', { className: 'frpso-hint' }, t('cfQuickHint')) : null,
           h('div', { className: 'frpso-row' },
             connecting
@@ -597,14 +657,17 @@ window.__ModuleLoader__.load({
             ? h('div', null,
               h('div', { className: 'frpso-hint' }, t('lanHint')),
               lanLinks.map((l) => h('div', { className: 'frpso-lanrow', key: l.address },
-                h('span', { className: 'tag' }, `${l.name}${l.address === currentHost ? ' · ' + t('curEntry') : ''}`),
+                h('span', { className: 'tag' },
+                  h('b', null, l.name),
+                  l.address === currentHost ? ` · ${t('curEntry')}` : ''),
                 h('span', { className: 'addr' }, `${l.address}:${lan.port || '-'}`),
-                h('button', {
-                  className: 'frpso-btn sm',
-                  disabled: !l.qr,
-                  onClick: () => setModal({ kind: 'qr', url: l.url, label: `${l.name} · ${l.address}` }),
-                }, t('btnQr')),
-                h('button', { className: 'frpso-btn sm', onClick: () => copy(l.url) }, t('btnCopy')))))
+                h('span', { className: 'act' },
+                  h('button', {
+                    className: 'frpso-btn sm',
+                    disabled: !l.qr,
+                    onClick: () => setModal({ kind: 'qr', url: l.url, label: `${l.name} · ${l.address}` }),
+                  }, t('btnQr')),
+                  h('button', { className: 'frpso-btn sm', onClick: () => copy(l.url) }, t('btnCopy'))))))
             : lan?.enabled ? h('div', { className: 'frpso-hint' }, t('lanNoLinks')) : null,
           lanConflict
             ? h('div', { className: 'frpso-msg warn' },
@@ -649,30 +712,31 @@ window.__ModuleLoader__.load({
         modal && modal.kind === 'deploy'
           ? h(Modal, { title: t('deployTitle'), onClose: () => setModal(null), wide: true },
             h('div', { className: 'frpso-hint' }, t('deployHint')),
-            h('div', { className: 'frpso-row' },
+            h('div', { className: 'frpso-form two' },
               h(Field, { label: t('fHost') },
                 h('input', { className: 'frpso-input', value: serverForm.sshHost, placeholder: '203.0.113.10',
                   onChange: (e) => setServerForm({ ...serverForm, sshHost: e.target.value }) })),
-              h(Field, { label: t('fSshPort'), narrow: true },
+              h(Field, { label: t('fSshPort') },
                 h('input', { className: 'frpso-input', type: 'number', value: serverForm.sshPort,
                   onChange: (e) => setServerForm({ ...serverForm, sshPort: e.target.value }) })),
-              h(Field, { label: t('fUser'), narrow: true },
+              h(Field, { label: t('fUser') },
                 h('input', { className: 'frpso-input', value: serverForm.sshUser,
                   onChange: (e) => setServerForm({ ...serverForm, sshUser: e.target.value }) })),
               h(Field, { label: t('fPassword') },
                 h('input', { className: 'frpso-input', type: 'password', value: serverForm.password,
                   placeholder: probe ? t('fPasswordSet') : t('fPasswordUnset'),
                   onChange: (e) => setServerForm({ ...serverForm, password: e.target.value }) }))),
-            h('div', { className: 'frpso-row' },
-              h(Field, { label: t('fVersion'), narrow: true },
+            h('div', { className: 'frpso-form' },
+              h(Field, { label: t('fVersion') },
                 h('input', { className: 'frpso-input', value: serverForm.frpsVersion,
                   onChange: (e) => setServerForm({ ...serverForm, frpsVersion: e.target.value }) })),
-              h(Field, { label: t('fBind'), narrow: true },
+              h(Field, { label: t('fBind') },
                 h('input', { className: 'frpso-input', type: 'number', value: serverForm.bindPort,
                   onChange: (e) => setServerForm({ ...serverForm, bindPort: e.target.value }) })),
-              h(Field, { label: t('fPublic'), narrow: true },
+              h(Field, { label: t('fPublic') },
                 h('input', { className: 'frpso-input', type: 'number', value: serverForm.remotePort,
-                  onChange: (e) => setServerForm({ ...serverForm, remotePort: e.target.value }) })),
+                  onChange: (e) => setServerForm({ ...serverForm, remotePort: e.target.value }) }))),
+            h('div', { className: 'frpso-row' },
               h('label', { className: 'frpso-check' },
                 h('input', { type: 'checkbox', checked: Boolean(serverForm.multiplex),
                   onChange: (e) => setServerForm({ ...serverForm, multiplex: e.target.checked }) }),
@@ -681,11 +745,10 @@ window.__ModuleLoader__.load({
               h('button', { className: 'frpso-btn', disabled: Boolean(busy), onClick: testServer }, t('btnTest')),
               h('button', { className: 'frpso-btn primary', disabled: Boolean(busy), onClick: startDeploy }, busy === 'deploy' ? t('deploying') : t('btnDeploy'))),
             probe ? h('div', { className: 'frpso-kv' },
-              h('span', { className: 'k' }, t('probeTitle') + ':'),
-              h('span', { className: 'v' }, probe.os || '-'),
-              h('span', { className: 'k' }, 'arch:'), h('span', { className: 'v' }, probe.arch || '-'),
-              h('span', { className: 'k' }, 'root:'), h('span', { className: 'v' }, probe.isRoot ? t('yes') : t('no')),
-              h('span', { className: 'k' }, 'frps:'), h('span', { className: 'v' }, probe.frpsVersion || t('none'))) : null,
+              h('div', { className: 'item' }, h('span', { className: 'k' }, t('probeOs')), h('span', { className: 'v' }, probe.os || '—')),
+              h('div', { className: 'item' }, h('span', { className: 'k' }, 'arch'), h('span', { className: 'v' }, probe.arch || '—')),
+              h('div', { className: 'item' }, h('span', { className: 'k' }, 'root'), h('span', { className: 'v' }, probe.isRoot ? t('yes') : t('no'))),
+              h('div', { className: 'item' }, h('span', { className: 'k' }, 'frps'), h('span', { className: 'v' }, probe.frpsVersion || t('none')))) : null,
             msg ? h('div', { className: `frpso-msg ${msg.kind}` }, msg.text) : null,
             h('div', { className: 'frpso-cardtitle' }, t('stepsTitle')),
             steps && steps.length
@@ -712,7 +775,7 @@ window.__ModuleLoader__.load({
             cfForm.named
               ? h('div', null,
                 h('div', { className: 'frpso-hint' }, t('cfNamedHint')),
-                h('div', { className: 'frpso-row' },
+                h('div', { className: 'frpso-form' },
                   h(Field, { label: t('cfHostname') },
                     h('input', { className: 'frpso-input', value: cfForm.hostname, placeholder: t('cfHostnamePh'),
                       onChange: (e) => setCfForm({ ...cfForm, hostname: e.target.value }) })),
@@ -721,7 +784,7 @@ window.__ModuleLoader__.load({
                       onChange: (e) => setCfForm({ ...cfForm, token: e.target.value }) }))))
               : h('div', null,
                 h('div', { className: 'frpso-hint' }, t('cfQuickHint')),
-                h('div', { className: 'frpso-row' },
+                h('div', { className: 'frpso-form' },
                   h(Field, { label: t('cfHostname') + '（Named 可选）' },
                     h('input', { className: 'frpso-input', value: cfForm.hostname, placeholder: t('cfHostnamePh'),
                       onChange: (e) => setCfForm({ ...cfForm, hostname: e.target.value }) })),
@@ -731,8 +794,9 @@ window.__ModuleLoader__.load({
             h('div', { className: 'frpso-hint' }, t('cfTokenHint')),
             h('div', { className: 'frpso-hint' }, t('cfPrivacy')),
             cf?.path ? h('div', { className: 'frpso-kv' },
-              h('span', { className: 'k' }, 'cloudflared:'),
-              h('span', { className: 'v' }, cf.path)) : null,
+              h('div', { className: 'item wide' },
+                h('span', { className: 'k' }, 'cloudflared'),
+                h('span', { className: 'v' }, cf.path))) : null,
             msg ? h('div', { className: `frpso-msg ${msg.kind}` }, msg.text) : null,
             h('div', { className: 'frpso-row' },
               h('button', { className: 'frpso-btn primary', disabled: Boolean(busy), onClick: saveCf }, t('cfSave'))))
@@ -746,8 +810,8 @@ window.__ModuleLoader__.load({
               h('input', { type: 'checkbox', checked: pushForm.enabled,
                 onChange: (e) => setPushForm({ ...pushForm, enabled: e.target.checked }) }),
               t('pushEnable')),
-            h('div', { className: 'frpso-cardtitle' }, t('pushChannelsLabel')),
-            h('div', { className: 'frpso-row' },
+            h('div', { className: 'frpso-cardtitle plain' }, t('pushChannelsLabel')),
+            h('div', { className: 'frpso-checks' },
               [['feishu', t('chFeishu')], ['wecom', t('chWecom')], ['dingtalk', t('chDingtalk')], ['pushplus', t('chPushplus')], ['wxpusher', t('chWxpusher')]]
                 .map(([id, label]) => h('label', { key: id, className: 'frpso-check' },
                   h('input', { type: 'checkbox', checked: pushForm.channels.includes(id), onChange: () => toggleChannel(id) }),
@@ -785,7 +849,7 @@ window.__ModuleLoader__.load({
               : null,
             pushForm.channels.includes('wxpusher')
               ? h('div', null,
-                h('div', { className: 'frpso-row' },
+                h('div', { className: 'frpso-form' },
                   h(Field, { label: t('chWxpusher') + ' · ' + t('fAppToken') },
                     h('input', { className: 'frpso-input mono', type: 'password', value: pushForm.appToken,
                       onChange: (e) => setPushForm({ ...pushForm, appToken: e.target.value }) })),
@@ -798,9 +862,10 @@ window.__ModuleLoader__.load({
             msg ? h('div', { className: `frpso-msg ${msg.kind}` }, msg.text) : null,
             d?.push?.last
               ? h('div', { className: 'frpso-kv' },
-                h('span', { className: 'k' }, t('pushLast') + ':'),
-                h('span', { className: 'v' },
-                  `${new Date(d.push.last.at).toLocaleTimeString('zh-CN', { hour12: false })} · ${d.push.last.ok ? t('pushOk') : t('pushFail')}`))
+                h('div', { className: 'item' },
+                  h('span', { className: 'k' }, t('pushLast')),
+                  h('span', { className: 'v' },
+                    `${new Date(d.push.last.at).toLocaleTimeString('zh-CN', { hour12: false })} · ${d.push.last.ok ? t('pushOk') : t('pushFail')}`)))
               : h('div', { className: 'frpso-hint' }, t('pushNever')),
             h('div', { className: 'frpso-row' },
               h('button', { className: 'frpso-btn', disabled: Boolean(busy), onClick: testPush },
