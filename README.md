@@ -54,6 +54,27 @@
 
 同一 WiFi 想直连，打开「局域网直连」；面板只列地址，点某个地址的「二维码」在弹窗里扫码，不占版面。
 
+## 地址变化推送
+
+Quick Tunnel 每次重启都会换地址，一个个回电脑看太麻烦。打开推送后，**地址一变就把新链接推到手机**。
+
+面板顶部「推送通知」里勾选渠道、填好凭据即可，支持五个：
+
+| 渠道 | 需要什么 | 说明 |
+|---|---|---|
+| **飞书** | 群机器人 webhook | 群设置 → 群机器人 → 添加自定义机器人 |
+| **企业微信** | 群机器人 webhook | 群 → 群机器人 → 添加 |
+| **钉钉** | 群机器人 webhook | 智能群助手 → 添加自定义机器人 |
+| **PushPlus** | token | pushplus.plus 微信扫码登录后取「一对一推送」的 token |
+| **WxPusher** | appToken + UID | 创建应用取 appToken，关注后查 UID |
+
+- 可同时勾选多个渠道，任一成功即算成功
+- 「发送测试」用当前表单内容直接发，**不需要先保存**（保存会重启插件）
+- 推送内容包含：新地址、接入方式、时间、以及局域网链接
+- 只在地址**真的变化**时推送，同一条链接不会重复发
+
+> 推送凭据保存在插件配置里（`cordis.patch.yml` 的 config 段），与 `frpsToken` 同等对待，不会上传到任何地方。
+
 ## 面板与弹窗
 
 面板本身保持精简，只有三块内容：状态、公网链接、局域网地址列表（外加访问记录与 frpc 日志）。有两类操作走弹窗：
@@ -102,6 +123,15 @@
 | `cloudflareHostname` | `''` | Named Tunnel 的对外域名，如 `dsh.example.com` |
 | `cloudflaredPath` | `''` | 留空自动探测 PATH / `~/.dsh/tools/cloudflared`，找不到就下载 |
 | `cloudflaredDownloadUrl` | `''` | 自定义 cloudflared 下载地址（内网/自建镜像） |
+
+### 地址变化推送
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `pushEnabled` | `false` | 地址变化时是否推送 |
+| `pushChannels` | `''` | 逗号分隔：`feishu,wecom,dingtalk,pushplus,wxpusher` |
+| `pushFeishuWebhook` / `pushWecomWebhook` / `pushDingtalkWebhook` | `''` | 各群机器人 webhook |
+| `pushPlusToken` | `''` | PushPlus token |
+| `wxpusherAppToken` / `wxpusherUid` | `''` | WxPusher 应用 token 与接收者 UID（逗号分隔） |
 
 ### 隧道（frp）
 | 参数 | 默认 | 说明 |

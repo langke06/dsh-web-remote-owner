@@ -19,6 +19,19 @@
         cloudflareHostname: ''
         cloudflaredPath: ''
         cloudflaredDownloadUrl: ''
+        # ── 地址变化推送（可选）──
+        # 公网地址一变（Quick Tunnel 每次重启都会变）就把新链接推到手机。
+        pushEnabled: false
+        # 逗号分隔，可多选：feishu,wecom,dingtalk,pushplus,wxpusher
+        pushChannels: ''
+        # 飞书 / 企业微信 / 钉钉：群机器人 webhook
+        pushFeishuWebhook: ''
+        pushWecomWebhook: ''
+        pushDingtalkWebhook: ''
+        # PushPlus：token；WxPusher：appToken + uid（多个逗号分隔）
+        pushPlusToken: ''
+        wxpusherAppToken: ''
+        wxpusherUid: ''
         # ── 隧道（frp，留空 = 尚未配置，面板会引导一键部署）──
         serverAddr: ''
         serverPort: 8129

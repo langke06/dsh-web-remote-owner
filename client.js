@@ -53,6 +53,26 @@ window.__ModuleLoader__.load({
       cfUrlUnstable: '⚠ Quick Tunnel 的地址和 token 每次重启 DSH 都会变，重启后请重新扫码取新链接。',
       cfUrlChanged: '⚠ 地址已更换：上次是 {prev}。旧链接与旧二维码已失效，请用下面的新地址重新扫码。',
       cfNamedStable: 'Named Tunnel：地址固定，重启后无需重新扫码。',
+      btnPush: '推送通知',
+      pushTitle: '地址变化推送',
+      pushHint: '地址一变就把新链接推到手机，不用回电脑看。Quick Tunnel 每次重启都会换地址，这个功能最有用。',
+      pushEnable: '地址变化时自动推送',
+      pushChannelsLabel: '推送渠道',
+      chFeishu: '飞书', chWecom: '企业微信', chDingtalk: '钉钉', chPushplus: 'PushPlus', chWxpusher: 'WxPusher',
+      pushFeishuHint: '飞书群 → 设置 → 群机器人 → 添加「自定义机器人」，复制 webhook',
+      pushWecomHint: '企业微信群 → 群机器人 → 添加，复制 webhook',
+      pushDingtalkHint: '钉钉群 → 智能群助手 → 添加「自定义」机器人，复制 webhook',
+      pushPlusHint: 'pushplus.plus 微信扫码登录，在「一对一推送」复制 token',
+      pushWxpusherHint: 'wxpusher.zjiecode.com 创建应用取 appToken；关注应用后在「我的」里查 UID（多个用逗号）',
+      fWebhook: 'Webhook 地址', fToken: 'Token', fAppToken: 'appToken', fUid: 'UID',
+      btnPushTest: '发送测试', pushTesting: '发送中…',
+      pushOk: '推送成功', pushFail: '推送失败',
+      pushNoChannel: '请至少勾选一个渠道',
+      pushLast: '最近一次推送',
+      pushNever: '还没有推送记录',
+      pushTestNote: '测试用当前表单内容发送，不需要先保存。',
+      pushSave: '保存推送设置',
+      pushSaved: '已保存，地址变化时会自动推送',
       deployHint: '填一台有公网 IP 的 Linux（Ubuntu/Debian/CentOS，需 root）。插件会装 frps、写配置、建 systemd 服务，并用 nginx 做单端口复用（安全组只需放行一个端口）。',
       fHost: '服务器地址', fSshPort: 'SSH 端口', fUser: '用户名', fPassword: '密码',
       fPasswordSet: '已保存（留空不改）', fPasswordUnset: '请填写',
@@ -113,6 +133,26 @@ window.__ModuleLoader__.load({
       cfUrlUnstable: '⚠ A Quick Tunnel gets a new hostname and token on every DSH restart — rescan for a fresh link afterwards.',
       cfUrlChanged: '⚠ Address changed: it was {prev}. The old link and QR code are dead — rescan with the new address below.',
       cfNamedStable: 'Named Tunnel: the address is stable, no rescan needed after a restart.',
+      btnPush: 'Notifications',
+      pushTitle: 'Address change notifications',
+      pushHint: 'Push the new link to your phone whenever the address changes. Quick Tunnels get a new address on every restart, so this matters most there.',
+      pushEnable: 'Push automatically when the address changes',
+      pushChannelsLabel: 'Channels',
+      chFeishu: 'Feishu', chWecom: 'WeCom', chDingtalk: 'DingTalk', chPushplus: 'PushPlus', chWxpusher: 'WxPusher',
+      pushFeishuHint: 'Feishu group → Settings → Bots → add a custom bot, copy the webhook',
+      pushWecomHint: 'WeCom group → Group bot → add, copy the webhook',
+      pushDingtalkHint: 'DingTalk group → Smart assistant → add a custom bot, copy the webhook',
+      pushPlusHint: 'Sign in to pushplus.plus with WeChat, copy the token from one-to-one push',
+      pushWxpusherHint: 'Create an app on wxpusher.zjiecode.com for appToken; find your UID after subscribing (comma separated)',
+      fWebhook: 'Webhook URL', fToken: 'Token', fAppToken: 'appToken', fUid: 'UID',
+      btnPushTest: 'Send test', pushTesting: 'Sending…',
+      pushOk: 'Push succeeded', pushFail: 'Push failed',
+      pushNoChannel: 'Select at least one channel',
+      pushLast: 'Last push',
+      pushNever: 'No push yet',
+      pushTestNote: 'The test uses the current form values; saving first is not required.',
+      pushSave: 'Save notification settings',
+      pushSaved: 'Saved; notifications fire when the address changes',
       deployHint: 'Enter a Linux host with a public IP (Ubuntu/Debian/CentOS, root). The plugin installs frps, writes its config, creates a systemd service, and sets up nginx single-port multiplexing so only one port must be opened.',
       fHost: 'Server address', fSshPort: 'SSH port', fUser: 'User', fPassword: 'Password',
       fPasswordSet: 'Saved (leave blank to keep)', fPasswordUnset: 'Required',
@@ -274,6 +314,10 @@ window.__ModuleLoader__.load({
         frpsVersion: '0.72.0', remotePort: 8129, bindPort: 7000, multiplex: true,
       })
       const [cfForm, setCfForm] = useState({ named: false, hostname: '', token: '' })
+      const [pushForm, setPushForm] = useState({
+        enabled: false, channels: [],
+        feishu: '', wecom: '', dingtalk: '', pushplus: '', appToken: '', uid: '',
+      })
 
       const load = useCallback(async () => {
         try {
@@ -294,6 +338,16 @@ window.__ModuleLoader__.load({
             named: f.named || Boolean(info.cloudflare?.hasToken),
             hostname: f.hostname || info.config.cloudflareHostname || '',
             token: f.token,
+          }))
+          setPushForm((f) => ({
+            enabled: info.push?.enabled ?? f.enabled,
+            channels: (info.push?.channels && info.push.channels.length) ? info.push.channels : f.channels,
+            feishu: f.feishu || info.config.pushFeishuWebhook || '',
+            wecom: f.wecom || info.config.pushWecomWebhook || '',
+            dingtalk: f.dingtalk || info.config.pushDingtalkWebhook || '',
+            pushplus: f.pushplus || info.config.pushPlusToken || '',
+            appToken: f.appToken || info.config.wxpusherAppToken || '',
+            uid: f.uid || info.config.wxpusherUid || '',
           }))
         } catch (e) { setMsg({ kind: 'err', text: e.message }) }
       }, [])
@@ -388,6 +442,58 @@ window.__ModuleLoader__.load({
         } finally { setBusy('') }
       }
 
+      /** 保存推送设置（会重启插件，之后地址变化自动推送）。 */
+      const savePush = async () => {
+        if (busy) return
+        setBusy('push'); setMsg(null)
+        try {
+          await api('/web-remote-owner/save', {
+            pushEnabled: pushForm.enabled,
+            pushChannels: pushForm.channels.join(','),
+            pushFeishuWebhook: pushForm.feishu,
+            pushWecomWebhook: pushForm.wecom,
+            pushDingtalkWebhook: pushForm.dingtalk,
+            pushPlusToken: pushForm.pushplus,
+            wxpusherAppToken: pushForm.appToken,
+            wxpusherUid: pushForm.uid,
+          })
+          setMsg({ kind: 'ok', text: t('pushSaved') })
+          setTimeout(load, 2600)
+        } catch (e) {
+          setMsg({ kind: 'err', text: e.message })
+        } finally { setBusy('') }
+      }
+
+      /** 用当前表单值发一条测试推送，不必先保存。 */
+      const testPush = async () => {
+        if (busy) return
+        if (!pushForm.channels.length) { setMsg({ kind: 'warn', text: t('pushNoChannel') }); return }
+        setBusy('pushtest'); setMsg(null)
+        try {
+          const r = await api('/web-remote-owner/push/test', {
+            pushChannels: pushForm.channels.join(','),
+            pushFeishuWebhook: pushForm.feishu,
+            pushWecomWebhook: pushForm.wecom,
+            pushDingtalkWebhook: pushForm.dingtalk,
+            pushPlusToken: pushForm.pushplus,
+            wxpusherAppToken: pushForm.appToken,
+            wxpusherUid: pushForm.uid,
+          })
+          const detail = (r.results || [])
+            .map((x) => `${x.channel}:${x.ok ? 'ok' : (x.skipped || x.error || `fail(${x.status || '?'})`)}`)
+            .join(' / ')
+          setMsg({ kind: r.ok ? 'ok' : 'err', text: `${r.ok ? t('pushOk') : t('pushFail')} · ${detail}` })
+          load()
+        } catch (e) {
+          setMsg({ kind: 'err', text: e.message })
+        } finally { setBusy('') }
+      }
+
+      const toggleChannel = (c) => setPushForm((f) => ({
+        ...f,
+        channels: f.channels.includes(c) ? f.channels.filter((x) => x !== c) : [...f.channels, c],
+      }))
+
       const startDeploy = async () => {        if (busy) return
         setBusy('deploy'); setMsg({ kind: 'warn', text: t('deployRunning') })
         try {
@@ -438,6 +544,7 @@ window.__ModuleLoader__.load({
             isCf
               ? h('button', { className: 'frpso-btn primary', onClick: () => { setModal({ kind: 'cf' }); setMsg(null) } }, t('btnCfSettings'))
               : h('button', { className: 'frpso-btn primary', onClick: () => { setModal({ kind: 'deploy' }); setMsg(null) } }, t('btnDeployTop')),
+            h('button', { className: 'frpso-btn', onClick: () => { setModal({ kind: 'push' }); setMsg(null) } }, t('btnPush')),
             h('button', { className: 'frpso-btn', onClick: () => { setMsg(null); load() } }, t('btnRefresh')))),
 
         h('div', { className: 'frpso-card' },
@@ -629,6 +736,76 @@ window.__ModuleLoader__.load({
             msg ? h('div', { className: `frpso-msg ${msg.kind}` }, msg.text) : null,
             h('div', { className: 'frpso-row' },
               h('button', { className: 'frpso-btn primary', disabled: Boolean(busy), onClick: saveCf }, t('cfSave'))))
+          : null,
+
+        // ---- 推送通知弹窗 ----
+        modal && modal.kind === 'push'
+          ? h(Modal, { title: t('pushTitle'), onClose: () => setModal(null), wide: true },
+            h('div', { className: 'frpso-hint' }, t('pushHint')),
+            h('label', { className: 'frpso-check' },
+              h('input', { type: 'checkbox', checked: pushForm.enabled,
+                onChange: (e) => setPushForm({ ...pushForm, enabled: e.target.checked }) }),
+              t('pushEnable')),
+            h('div', { className: 'frpso-cardtitle' }, t('pushChannelsLabel')),
+            h('div', { className: 'frpso-row' },
+              [['feishu', t('chFeishu')], ['wecom', t('chWecom')], ['dingtalk', t('chDingtalk')], ['pushplus', t('chPushplus')], ['wxpusher', t('chWxpusher')]]
+                .map(([id, label]) => h('label', { key: id, className: 'frpso-check' },
+                  h('input', { type: 'checkbox', checked: pushForm.channels.includes(id), onChange: () => toggleChannel(id) }),
+                  label))),
+            pushForm.channels.includes('feishu')
+              ? h('div', null,
+                h(Field, { label: t('chFeishu') + ' · ' + t('fWebhook') },
+                  h('input', { className: 'frpso-input mono', value: pushForm.feishu,
+                    placeholder: 'https://open.feishu.cn/open-apis/bot/v2/hook/...',
+                    onChange: (e) => setPushForm({ ...pushForm, feishu: e.target.value }) })),
+                h('div', { className: 'frpso-hint' }, t('pushFeishuHint')))
+              : null,
+            pushForm.channels.includes('wecom')
+              ? h('div', null,
+                h(Field, { label: t('chWecom') + ' · ' + t('fWebhook') },
+                  h('input', { className: 'frpso-input mono', value: pushForm.wecom,
+                    placeholder: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=...',
+                    onChange: (e) => setPushForm({ ...pushForm, wecom: e.target.value }) })),
+                h('div', { className: 'frpso-hint' }, t('pushWecomHint')))
+              : null,
+            pushForm.channels.includes('dingtalk')
+              ? h('div', null,
+                h(Field, { label: t('chDingtalk') + ' · ' + t('fWebhook') },
+                  h('input', { className: 'frpso-input mono', value: pushForm.dingtalk,
+                    placeholder: 'https://oapi.dingtalk.com/robot/send?access_token=...',
+                    onChange: (e) => setPushForm({ ...pushForm, dingtalk: e.target.value }) })),
+                h('div', { className: 'frpso-hint' }, t('pushDingtalkHint')))
+              : null,
+            pushForm.channels.includes('pushplus')
+              ? h('div', null,
+                h(Field, { label: t('chPushplus') + ' · ' + t('fToken') },
+                  h('input', { className: 'frpso-input mono', type: 'password', value: pushForm.pushplus,
+                    onChange: (e) => setPushForm({ ...pushForm, pushplus: e.target.value }) })),
+                h('div', { className: 'frpso-hint' }, t('pushPlusHint')))
+              : null,
+            pushForm.channels.includes('wxpusher')
+              ? h('div', null,
+                h('div', { className: 'frpso-row' },
+                  h(Field, { label: t('chWxpusher') + ' · ' + t('fAppToken') },
+                    h('input', { className: 'frpso-input mono', type: 'password', value: pushForm.appToken,
+                      onChange: (e) => setPushForm({ ...pushForm, appToken: e.target.value }) })),
+                  h(Field, { label: t('fUid') },
+                    h('input', { className: 'frpso-input mono', value: pushForm.uid, placeholder: 'UID_xxx,UID_yyy',
+                      onChange: (e) => setPushForm({ ...pushForm, uid: e.target.value }) }))),
+                h('div', { className: 'frpso-hint' }, t('pushWxpusherHint')))
+              : null,
+            h('div', { className: 'frpso-hint' }, t('pushTestNote')),
+            msg ? h('div', { className: `frpso-msg ${msg.kind}` }, msg.text) : null,
+            d?.push?.last
+              ? h('div', { className: 'frpso-kv' },
+                h('span', { className: 'k' }, t('pushLast') + ':'),
+                h('span', { className: 'v' },
+                  `${new Date(d.push.last.at).toLocaleTimeString('zh-CN', { hour12: false })} · ${d.push.last.ok ? t('pushOk') : t('pushFail')}`))
+              : h('div', { className: 'frpso-hint' }, t('pushNever')),
+            h('div', { className: 'frpso-row' },
+              h('button', { className: 'frpso-btn', disabled: Boolean(busy), onClick: testPush },
+                busy === 'pushtest' ? t('pushTesting') : t('btnPushTest')),
+              h('button', { className: 'frpso-btn primary', disabled: Boolean(busy), onClick: savePush }, t('pushSave'))))
           : null)
     }
 

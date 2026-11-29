@@ -522,6 +522,16 @@ export function apply(ctx, rawConfig) {
     cloudflareHostname: String(rawConfig?.cloudflareHostname || '').trim(),
     /** 自定义 cloudflared 下载地址（内网/镜像） */
     cloudflaredDownloadUrl: String(rawConfig?.cloudflaredDownloadUrl || '').trim(),
+    // ── 地址变化推送 ──
+    pushEnabled: rawConfig?.pushEnabled === true,
+    /** 启用的渠道，逗号分隔：feishu,wecom,pushplus,wxpusher,dingtalk */
+    pushChannels: String(rawConfig?.pushChannels || '').trim(),
+    pushFeishuWebhook: String(rawConfig?.pushFeishuWebhook || '').trim(),
+    pushWecomWebhook: String(rawConfig?.pushWecomWebhook || '').trim(),
+    pushDingtalkWebhook: String(rawConfig?.pushDingtalkWebhook || '').trim(),
+    pushPlusToken: String(rawConfig?.pushPlusToken || '').trim(),
+    wxpusherAppToken: String(rawConfig?.wxpusherAppToken || '').trim(),
+    wxpusherUid: String(rawConfig?.wxpusherUid || '').trim(),
   }
 
   const state = {
@@ -545,6 +555,8 @@ export function apply(ctx, rawConfig) {
     cfPrevUrl: '',
     cfPath: '',
     cfKind: cfg.cloudflareToken ? 'named' : 'quick',
+    /** 最近一次推送的结果，供面板回显 */
+    push: null,
     server: { tested: false, probe: null, deploying: false, steps: null, error: null },
   }
 
@@ -1112,8 +1124,159 @@ export function apply(ctx, rawConfig) {
     return killed
   }
 
-  const stopCloudflare = async () => {
-    const h = cfHandle
+  // ---------- 地址变化推送 ----------
+
+  const PUSH_CHANNELS = { feishu: '飞书', wecom: '企业微信', dingtalk: '钉钉', pushplus: 'PushPlus', wxpusher: 'WxPusher' }
+
+  const enabledPushChannels = () => String(cfg.pushChannels || '')
+    .split(/[,，\s]+/).map(s => s.trim()).filter(Boolean)
+    .filter(c => Object.prototype.hasOwnProperty.call(PUSH_CHANNELS, c))
+
+  /** 通用 JSON POST（http/https 都支持，便于自建中转或用本地服务做测试）。 */
+  const postJson = (url, body) => new Promise((resolve) => {
+    let u
+    try { u = new URL(url) } catch { resolve({ ok: false, error: 'webhook 地址无效' }); return }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') { resolve({ ok: false, error: '只支持 http/https' }); return }
+    const payload = JSON.stringify(body)
+    const mod = u.protocol === 'https:' ? https : http
+    const req = mod.request({
+      host: u.hostname,
+      port: u.port || (u.protocol === 'https:' ? 443 : 80),
+      path: u.pathname + u.search,
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) },
+    }, (res) => {
+      let text = ''
+      res.on('data', (c) => { if (text.length < 600) text += c })
+      res.on('end', () => {
+        let parsed = null
+        try { parsed = JSON.parse(text) } catch { /* 非 JSON 响应 */ }
+        // 国内这几种机器人常见是 HTTP 200 + body 里带 errcode/code 失败
+        const bodyOk = parsed === null
+          ? true
+          : (parsed.errcode === undefined || parsed.errcode === 0)
+          && (parsed.code === undefined || parsed.code === 0 || parsed.code === 200)
+          && (parsed.success === undefined || parsed.success === true)
+        resolve({
+          ok: res.statusCode >= 200 && res.statusCode < 300 && bodyOk,
+          status: res.statusCode,
+          body: text.slice(0, 300),
+        })
+      })
+    })
+    req.on('error', (e) => resolve({ ok: false, error: e.message }))
+    req.setTimeout(12000, () => { req.destroy(); resolve({ ok: false, error: '请求超时' }) })
+    req.write(payload)
+    req.end()
+  })
+
+  /** 推送配置快照；override 用于「测试推送」时不必先保存配置。 */
+  const pushConfig = (override) => {
+    const o = override || {}
+    const pick = (k) => String(o[k] !== undefined ? o[k] : cfg[k] || '').trim()
+    return {
+      feishu: pick('pushFeishuWebhook'),
+      wecom: pick('pushWecomWebhook'),
+      dingtalk: pick('pushDingtalkWebhook'),
+      pushplus: pick('pushPlusToken'),
+      wxpusherAppToken: pick('wxpusherAppToken'),
+      wxpusherUid: pick('wxpusherUid'),
+      channels: String(o.pushChannels !== undefined ? o.pushChannels : cfg.pushChannels || '')
+        .split(/[,，\s]+/).map(s => s.trim()).filter(Boolean)
+        .filter(c => Object.prototype.hasOwnProperty.call(PUSH_CHANNELS, c)),
+    }
+  }
+
+  const sendOneChannel = async (channel, title, text, p) => {
+    if (channel === 'feishu') {
+      if (!p.feishu) return { channel, skipped: '未填写 webhook' }
+      return { channel, ...(await postJson(p.feishu, { msg_type: 'text', content: { text: `${title}\n${text}` } })) }
+    }
+    if (channel === 'wecom') {
+      if (!p.wecom) return { channel, skipped: '未填写 webhook' }
+      return { channel, ...(await postJson(p.wecom, { msgtype: 'text', text: { content: `${title}\n${text}` } })) }
+    }
+    if (channel === 'dingtalk') {
+      if (!p.dingtalk) return { channel, skipped: '未填写 webhook' }
+      return { channel, ...(await postJson(p.dingtalk, { msgtype: 'text', text: { content: `${title}\n${text}` } })) }
+    }
+    if (channel === 'pushplus') {
+      if (!p.pushplus) return { channel, skipped: '未填写 token' }
+      return {
+        channel,
+        ...(await postJson('https://www.pushplus.plus/send', {
+          token: p.pushplus, title, content: text, template: 'txt',
+        })),
+      }
+    }
+    if (channel === 'wxpusher') {
+      if (!p.wxpusherAppToken) return { channel, skipped: '未填写 appToken' }
+      const uids = String(p.wxpusherUid || '').split(/[,，\s]+/).map(s => s.trim()).filter(Boolean)
+      const body = {
+        appToken: p.wxpusherAppToken,
+        content: `${title}\n${text}`,
+        summary: title.slice(0, 99),
+        contentType: 1,
+      }
+      if (uids.length) body.uids = uids
+      return { channel, ...(await postJson('https://wxpusher.zjiecode.com/api/send/message', body)) }
+    }
+    return { channel, skipped: '未知渠道' }
+  }
+
+  const sendPush = async (title, text, override) => {
+    const p = pushConfig(override)
+    if (p.channels.length === 0) return { ok: false, error: '未启用任何推送渠道', results: [], channels: [] }
+    const results = []
+    for (const c of p.channels) {
+      try {
+        results.push(await sendOneChannel(c, title, text, p))
+      } catch (e) {
+        results.push({ channel: c, ok: false, error: e?.message || String(e) })
+      }
+    }
+    return { ok: results.some(r => r.ok === true), results, channels: p.channels }
+  }
+
+  /** 组装"地址已更新"通知正文。 */
+  const buildNotifyText = (url) => {
+    const modeLabel = cfg.tunnelMode === 'cloudflare'
+      ? (cfg.cloudflareToken ? 'Cloudflare Named（固定域名）' : 'Cloudflare Quick（随机域名）')
+      : 'frp 自建服务器'
+    const lines = [
+      '旧的链接与二维码已失效，请用下面的新地址。',
+      '',
+      url,
+      '',
+      `方式：${modeLabel}`,
+      `时间：${new Date().toLocaleString('zh-CN', { hour12: false })}`,
+    ]
+    if (cfg.lanEnabled && state.lanLinks.length) {
+      lines.push('', '局域网（同一 WiFi 可用）：', ...state.lanLinks.slice(0, 3).map(l => l.url))
+    }
+    return lines.join('\n')
+  }
+
+  const notifyAddressChanged = async (url, override) =>
+    sendPush('【DSH】远程访问地址已更新', buildNotifyText(url), override)
+
+  // 记录已通知过的地址，避免同一条链接重复推送
+  let notifiedUrl = ''
+  const maybeNotifyAddressChange = async () => {
+    if (!cfg.pushEnabled) return
+    const url = publicUrl()
+    if (!url || url === notifiedUrl) return
+    notifiedUrl = url
+    try {
+      const r = await notifyAddressChanged(url)
+      state.push = { at: Date.now(), url, ok: r.ok, error: r.error, results: r.results }
+      if (!r.ok) console.warn('[dsh-web-remote-owner] 推送未成功:', JSON.stringify(r.results || r.error))
+    } catch (e) {
+      state.push = { at: Date.now(), url, ok: false, error: e?.message || String(e) }
+    }
+  }
+
+  const stopCloudflare = async () => {    const h = cfHandle
     cfHandle = null
     if (!h) return
     try { h.terminate() } catch { /* ignore */ }
@@ -1228,6 +1391,7 @@ export function apply(ctx, rawConfig) {
         await startCloudflare()
         state.connected = true
         state.updatedAt = Date.now()
+        void maybeNotifyAddressChange()
         return info()
       }
       const localPort = await ensureProxy()
@@ -1278,6 +1442,7 @@ export function apply(ctx, rawConfig) {
       })
       state.connected = true
       state.updatedAt = Date.now()
+      void maybeNotifyAddressChange()
       return info()
     } catch (e) {
       state.error = e?.message || String(e)
@@ -1384,6 +1549,12 @@ export function apply(ctx, rawConfig) {
       hasToken: Boolean(cfg.cloudflareToken),
       path: state.cfPath,
     },
+    push: {
+      enabled: cfg.pushEnabled,
+      channels: enabledPushChannels(),
+      available: PUSH_CHANNELS,
+      last: state.push,
+    },
     server: { ...state.server },
     config: {
       serverAddr: cfg.serverAddr,
@@ -1404,6 +1575,14 @@ export function apply(ctx, rawConfig) {
       tunnelMode: cfg.tunnelMode,
       cloudflareHostname: cfg.cloudflareHostname,
       cloudflaredPath: cfg.cloudflaredPath,
+      pushEnabled: cfg.pushEnabled,
+      pushChannels: cfg.pushChannels,
+      pushFeishuWebhook: cfg.pushFeishuWebhook,
+      pushWecomWebhook: cfg.pushWecomWebhook,
+      pushDingtalkWebhook: cfg.pushDingtalkWebhook,
+      pushPlusToken: cfg.pushPlusToken,
+      wxpusherAppToken: cfg.wxpusherAppToken,
+      wxpusherUid: cfg.wxpusherUid,
     },
   })
 
@@ -1482,6 +1661,8 @@ export function apply(ctx, rawConfig) {
     'localPortStart', 'lanEnabled', 'lanPort', 'lanRequireToken', 'frpcPath', 'autoConnect',
     'sshHost', 'sshPort', 'sshUser', 'frpsVersion', 'bindPort', 'multiplex', 'frpsDownloadUrl',
     'tunnelMode', 'cloudflaredPath', 'cloudflareToken', 'cloudflareHostname', 'cloudflaredDownloadUrl',
+    'pushEnabled', 'pushChannels', 'pushFeishuWebhook', 'pushWecomWebhook', 'pushDingtalkWebhook',
+    'pushPlusToken', 'wxpusherAppToken', 'wxpusherUid',
   ]
 
   const saveConfig = async (fields) => {
@@ -1547,6 +1728,14 @@ export function apply(ctx, rawConfig) {
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
         res.end(JSON.stringify({ ok: true, mode: cfg.tunnelMode, at: Date.now() }))
       } }),
+      // 手动发一条测试推送，验证 webhook / token 是否配好（用表单值，无需先保存）
+      webServer.register({ kind: 'exact', path: '/web-remote-owner/push/test', auth: 'required', handler: wrap(async (req) => {
+        const b = await body(req)
+        const url = publicUrl() || '(尚未连接，暂无地址)'
+        const r = await notifyAddressChanged(url, b)
+        state.push = { at: Date.now(), url, ok: r.ok, error: r.error, results: r.results, test: true }
+        return { ...r, test: true }
+      }) }),
     ]
     return () => { for (const d of disposers) d() }
   }, 'web-remote-owner: panel routes')
@@ -1569,7 +1758,7 @@ export function apply(ctx, rawConfig) {
       parameters: {
         type: 'object',
         properties: {
-          action: { type: 'string', enum: ['info', 'status', 'connect', 'disconnect', 'renew', 'server_test', 'server_deploy', 'configure', 'release_port'], description: '要执行的操作；release_port 会关闭本插件早前版本遗留在配置局域网端口上的监听并切回该端口' },
+          action: { type: 'string', enum: ['info', 'status', 'connect', 'disconnect', 'renew', 'server_test', 'server_deploy', 'configure', 'release_port', 'push_test'], description: '要执行的操作；release_port 会关闭本插件早前版本遗留在配置局域网端口上的监听并切回该端口；push_test 发一条测试推送' },
           serverAddr: { type: 'string', description: 'configure：frps 地址' },
           serverPort: { type: 'number', description: 'configure：frpc 连接端口' },
           remotePort: { type: 'number', description: 'configure：公网端口' },
@@ -1581,6 +1770,14 @@ export function apply(ctx, rawConfig) {
           tunnelMode: { type: 'string', enum: ['frp', 'cloudflare'], description: 'configure：传输方式；cloudflare 无需自建服务器' },
           cloudflareHostname: { type: 'string', description: 'configure：Named Tunnel 的对外域名' },
           cloudflareToken: { type: 'string', description: 'configure：Named Tunnel 的 token；留空 = Quick Tunnel' },
+          pushEnabled: { type: 'boolean', description: 'configure：地址变化时是否推送' },
+          pushChannels: { type: 'string', description: 'configure：启用的推送渠道，逗号分隔：feishu,wecom,dingtalk,pushplus,wxpusher' },
+          pushFeishuWebhook: { type: 'string', description: 'configure：飞书自定义机器人 webhook' },
+          pushWecomWebhook: { type: 'string', description: 'configure：企业微信群机器人 webhook' },
+          pushDingtalkWebhook: { type: 'string', description: 'configure：钉钉群机器人 webhook' },
+          pushPlusToken: { type: 'string', description: 'configure：PushPlus token' },
+          wxpusherAppToken: { type: 'string', description: 'configure：WxPusher appToken' },
+          wxpusherUid: { type: 'string', description: 'configure：WxPusher uid，多个用逗号分隔' },
         },
         required: ['action'],
         additionalProperties: false,
@@ -1599,6 +1796,12 @@ export function apply(ctx, rawConfig) {
         if (a === 'server_test') return testServer()
         if (a === 'server_deploy') return deployServerAction()
         if (a === 'release_port') return releasePortConflict(args.port)
+        if (a === 'push_test') {
+          const url = publicUrl() || '(尚未连接，暂无地址)'
+          const r = await notifyAddressChanged(url)
+          state.push = { at: Date.now(), url, ok: r.ok, error: r.error, results: r.results, test: true }
+          return { ...r, test: true, channels: enabledPushChannels() }
+        }
         if (a === 'configure') {
           const pick = {}
           for (const k of CONFIG_KEYS) if (args[k] !== undefined) pick[k] = args[k]
