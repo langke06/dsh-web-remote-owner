@@ -762,6 +762,11 @@ export function apply(ctx, rawConfig) {
     const port = await findFreePort(cfg.localPortStart, cfg.localPortStart + 20, '127.0.0.1')
     const tunnelHandler = createHandler(false)
     tunnelServer = http.createServer(tunnelHandler.handler)
+    // Node 默认 keepAliveTimeout 只有 5 秒：代理会先关掉空闲连接，而浏览器仍以为
+    // 连接可用并复用它，于是就出现偶发的 "Failed to fetch"。放宽到 65 秒。
+    tunnelServer.keepAliveTimeout = 65000
+    tunnelServer.headersTimeout = 66000
+    tunnelServer.requestTimeout = 0
     tunnelServer.on('upgrade', tunnelHandler.onUpgrade)
     tunnelServer.on('clientError', (_e, s) => { try { s.destroy() } catch { /* ignore */ } })
     await listen(tunnelServer, port, '127.0.0.1')
@@ -771,6 +776,9 @@ export function apply(ctx, rawConfig) {
     if (cfg.lanEnabled) {
       const lanHandler = createHandler(true)
       lanServer = http.createServer(lanHandler.handler)
+      lanServer.keepAliveTimeout = 65000
+      lanServer.headersTimeout = 66000
+      lanServer.requestTimeout = 0
       lanServer.on('upgrade', lanHandler.onUpgrade)
       lanServer.on('clientError', (_e, s) => { try { s.destroy() } catch { /* ignore */ } })
       try {
@@ -1133,17 +1141,20 @@ export function apply(ctx, rawConfig) {
     .filter(c => Object.prototype.hasOwnProperty.call(PUSH_CHANNELS, c))
 
   /** 通用 JSON POST；只判 HTTP 层，业务成功与否交给各渠道自己判断（各家成功码不同）。 */
-  const postJson = (url, body) => new Promise((resolve) => {
+  /** 复用连接，减少 TLS 握手开销（WxPusher 偶发握手失败也与频繁新建连接有关）。 */
+  const httpsAgent = new https.Agent({ keepAlive: true, maxSockets: 4 })
+
+  const postOnce = (url, payload, timeoutMs) => new Promise((resolve) => {
     let u
-    try { u = new URL(url) } catch { resolve({ httpOk: false, error: 'webhook 地址无效' }); return }
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') { resolve({ httpOk: false, error: '只支持 http/https' }); return }
-    const payload = JSON.stringify(body)
+    try { u = new URL(url) } catch { resolve({ httpOk: false, fatal: true, error: 'webhook 地址无效' }); return }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') { resolve({ httpOk: false, fatal: true, error: '只支持 http/https' }); return }
     const mod = u.protocol === 'https:' ? https : http
     const req = mod.request({
       host: u.hostname,
       port: u.port || (u.protocol === 'https:' ? 443 : 80),
       path: u.pathname + u.search,
       method: 'POST',
+      agent: u.protocol === 'https:' ? httpsAgent : undefined,
       headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) },
     }, (res) => {
       let text = ''
@@ -1158,12 +1169,32 @@ export function apply(ctx, rawConfig) {
           json,
         })
       })
+      res.on('error', (e) => resolve({ httpOk: false, error: e.message }))
     })
-    req.on('error', (e) => resolve({ httpOk: false, error: e.message }))
-    req.setTimeout(12000, () => { req.destroy(); resolve({ httpOk: false, error: '请求超时' }) })
+    req.on('error', (e) => resolve({ httpOk: false, error: e.message, code: e.code }))
+    req.setTimeout(timeoutMs, () => { req.destroy(); resolve({ httpOk: false, error: '请求超时', code: 'ETIMEDOUT' }) })
     req.write(payload)
     req.end()
   })
+
+  /**
+   * POST JSON，网络层失败自动重试。
+   * 「Failed to fetch」一类偶发失败多是连接被中间层重置（ECONNRESET /
+   * socket hang up / TLS 握手失败），重试一次基本都能成功，不该让用户看到失败。
+   */
+  const postJson = async (url, body, attempts = 3) => {
+    let payload
+    try { payload = JSON.stringify(body) } catch { return { httpOk: false, fatal: true, error: '请求体无法序列化' } }
+    let last = null
+    for (let i = 0; i < attempts; i++) {
+      last = await postOnce(url, payload, 20000)
+      if (last.fatal || last.httpOk) return last
+      // 只对网络层错误重试；拿到 HTTP 响应（哪怕 4xx/5xx）就不再重试
+      if (typeof last.status === 'number') return last
+      if (i < attempts - 1) await sleep(400 * (i + 1))
+    }
+    return last
+  }
 
   /** 用渠道自己的成功语义收敛结果。 */
   const verdict = (r, test) => ({
@@ -1189,48 +1220,56 @@ export function apply(ctx, rawConfig) {
     }
   }
 
-  const sendOneChannel = async (channel, title, text, p) => {
-    const full = `${title}\n${text}`
+  /**
+   * 各渠道统一发 Markdown。
+   * 用法差异：企微/钉钉/PushPlus 原生支持 markdown；飞书要用 interactive 卡片
+   * 的 lark_md；WxPusher 用 contentType:3。
+   */
+  const sendOneChannel = async (channel, title, markdown, p) => {
     if (channel === 'feishu') {
       if (!p.feishu) return { channel, skipped: '未填写 webhook' }
-      const r = await postJson(p.feishu, { msg_type: 'text', content: { text: full } })
-      // 飞书：新版 {code:0}，旧版 {StatusCode:0}
+      const r = await postJson(p.feishu, {
+        msg_type: 'interactive',
+        card: {
+          config: { wide_screen_mode: true },
+          header: { title: { tag: 'plain_text', content: title } },
+          elements: [{ tag: 'div', text: { tag: 'lark_md', content: markdown } }],
+        },
+      })
       return { channel, ...verdict(r, (j) => j.code === 0 || j.StatusCode === 0) }
     }
-    if (channel === 'wecom' || channel === 'dingtalk') {
-      const url = channel === 'wecom' ? p.wecom : p.dingtalk
-      if (!url) return { channel, skipped: '未填写 webhook' }
-      const r = await postJson(url, { msgtype: 'text', text: { content: full } })
+    if (channel === 'wecom') {
+      if (!p.wecom) return { channel, skipped: '未填写 webhook' }
+      const r = await postJson(p.wecom, { msgtype: 'markdown', markdown: { content: markdown } })
+      return { channel, ...verdict(r, (j) => j.errcode === 0) }
+    }
+    if (channel === 'dingtalk') {
+      if (!p.dingtalk) return { channel, skipped: '未填写 webhook' }
+      const r = await postJson(p.dingtalk, {
+        msgtype: 'markdown',
+        markdown: { title: title.slice(0, 60), text: markdown },
+      })
       return { channel, ...verdict(r, (j) => j.errcode === 0) }
     }
     if (channel === 'pushplus') {
       if (!p.pushplus) return { channel, skipped: '未填写 token' }
       const r = await postJson('https://www.pushplus.plus/send', {
-        token: p.pushplus, title, content: text, template: 'txt',
+        token: p.pushplus, title, content: markdown, template: 'markdown',
       })
       return { channel, ...verdict(r, (j) => j.code === 200) }
     }
     if (channel === 'wxpusher') {
       const token = p.wxpusherAppToken
       if (!token) return { channel, skipped: '未填写 token' }
+      const base = { content: markdown, summary: title.slice(0, 99), contentType: 3 }
       // SPT_ 前缀是「极简推送」：个人自推，走 simple-push，自带收件人，不需要 UID
       if (token.startsWith('SPT_')) {
-        const r = await postJson('https://wxpusher.zjiecode.com/api/send/message/simple-push', {
-          spt: token,
-          content: full,
-          summary: title.slice(0, 99),
-          contentType: 1,
-        })
+        const r = await postJson('https://wxpusher.zjiecode.com/api/send/message/simple-push', { spt: token, ...base })
         return { channel, ...verdict(r, (j) => j.code === 1000) }
       }
       // AT_ 前缀是标准推送：应用 token + UID（不填则推给所有订阅者）
       const uids = String(p.wxpusherUid || '').split(/[,，\s]+/).map(s => s.trim()).filter(Boolean)
-      const body = {
-        appToken: token,
-        content: full,
-        summary: title.slice(0, 99),
-        contentType: 1,
-      }
+      const body = { appToken: token, ...base }
       if (uids.length) body.uids = uids
       const r = await postJson('https://wxpusher.zjiecode.com/api/send/message', body)
       return { channel, ...verdict(r, (j) => j.code === 1000) }
@@ -1238,13 +1277,13 @@ export function apply(ctx, rawConfig) {
     return { channel, skipped: '未知渠道' }
   }
 
-  const sendPush = async (title, text, override) => {
+  const sendPush = async (title, markdown, override) => {
     const p = pushConfig(override)
     if (p.channels.length === 0) return { ok: false, error: '未启用任何推送渠道', results: [], channels: [] }
     const results = []
     for (const c of p.channels) {
       try {
-        results.push(await sendOneChannel(c, title, text, p))
+        results.push(await sendOneChannel(c, title, markdown, p))
       } catch (e) {
         results.push({ channel: c, ok: false, error: e?.message || String(e) })
       }
@@ -1252,7 +1291,7 @@ export function apply(ctx, rawConfig) {
     return { ok: results.some(r => r.ok === true), results, channels: p.channels }
   }
 
-  /** 组装"链接变化"通知；区分「地址变了」和「只是 token 换了」两种情况。 */
+  /** 组装"链接变化"通知（Markdown）；区分「地址变了」和「只是 token 换了」。 */
   const buildNotifyContent = (url, meta) => {
     const m = meta || {}
     const modeLabel = cfg.tunnelMode === 'cloudflare'
@@ -1263,25 +1302,29 @@ export function apply(ctx, rawConfig) {
     const title = tokenOnly ? '【DSH】访问令牌已更新' : '【DSH】远程访问地址已更新'
     const finalTitle = m.test ? '【测试】' + title : title
     const head = tokenOnly
-      ? '地址没变，但访问令牌换了：旧链接里的 token 已失效，请用下面这条新链接。'
-      : '旧的链接与二维码已失效，请用下面的新地址。'
+      ? '地址没变，但访问令牌已轮换，旧链接里的 token 已失效'
+      : '旧的链接与二维码已失效，请使用下面这条新地址'
     const lines = [
-      head,
+      `**${head}**`,
       '',
-      url,
+      `👉 [点击打开 DSH](${url})`,
       '',
-      `方式：${modeLabel}`,
-      `时间：${new Date().toLocaleString('zh-CN', { hour12: false })}`,
+      `- 方式：${modeLabel}`,
+      `- 时间：${new Date().toLocaleString('zh-CN', { hour12: false })}`,
     ]
     if (cfg.lanEnabled && state.lanLinks.length) {
-      lines.push('', '局域网（同一 WiFi 可用）：', ...state.lanLinks.slice(0, 3).map(l => l.url))
+      // 按可达性排序，只放最可能连得上的两个，避免虚拟网卡噪音
+      const lan = rankLanLinks(state.lanLinks).slice(0, 2)
+      lines.push('', '**局域网**（同一 WiFi 可用）')
+      for (const l of lan) lines.push(`- ${l.name}：[${l.address}:${state.lanPort || ''}](${l.url})`)
     }
-    return { title: finalTitle, text: lines.join('\n') }
+    lines.push('', '> 令牌是访问唯一凭据，请勿转发给他人。')
+    return { title: finalTitle, markdown: lines.join('\n') }
   }
 
   const notifyAddressChanged = async (url, override, meta) => {
-    const { title, text } = buildNotifyContent(url, meta)
-    return sendPush(title, text, override)
+    const { title, markdown } = buildNotifyContent(url, meta)
+    return sendPush(title, markdown, override)
   }
 
   // 记录已通知过的链接，避免同一条链接重复推送。
@@ -1778,7 +1821,15 @@ export function apply(ctx, rawConfig) {
         res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
         res.end(JSON.stringify({ ok: true, mode: cfg.tunnelMode, at: Date.now() }))
       } }),
-      // 手动发一条测试推送，验证 webhook / token 是否配好（用表单值，无需先保存）
+      // 预览将要推送的 Markdown（不发送）
+      webServer.register({ kind: 'exact', path: '/web-remote-owner/push/preview', auth: 'required', handler: wrap(async () => {
+        const url = publicUrl() || '(尚未连接，暂无地址)'
+        const lastUrl = notified?.url || ''
+        const base = (lastUrl || url).split('?')[0]
+        const cur = url.split('?')[0]
+        const meta = { first: false, addressChanged: Boolean(cur) && cur !== base }
+        return { ok: true, ...buildNotifyContent(url, meta) }
+      }) }),
       webServer.register({ kind: 'exact', path: '/web-remote-owner/push/test', auth: 'required', handler: wrap(async (req) => {
         const b = await body(req)
         const url = publicUrl() || '(尚未连接，暂无地址)'

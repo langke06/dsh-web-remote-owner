@@ -68,6 +68,7 @@ window.__ModuleLoader__.load({
       pushWxpusherHint: '填 SPT_ 开头（极简推送，个人自推，无需 UID）或 AT_ 开头的应用 token；用 Atoken 时可填 UID 限定接收者',
       fWebhook: 'Webhook 地址', fToken: 'Token', fAppToken: 'SPT / appToken', fUid: 'UID（可选）',
       btnPushTest: '发送测试', pushTesting: '发送中…',
+      btnPreview: '预览内容', previewTitle: '推送内容预览（Markdown）',
       pushOk: '推送成功', pushFail: '推送失败',
       pushNoChannel: '请至少勾选一个渠道',
       pushLast: '最近一次推送',
@@ -150,6 +151,7 @@ window.__ModuleLoader__.load({
       pushWxpusherHint: 'Use an SPT_ token (simple push, personal, no UID needed) or an AT_ app token; with a token you may set UIDs to target recipients',
       fWebhook: 'Webhook URL', fToken: 'Token', fAppToken: 'SPT / appToken', fUid: 'UID (optional)',
       btnPushTest: 'Send test', pushTesting: 'Sending…',
+      btnPreview: 'Preview', previewTitle: 'Push content preview (Markdown)',
       pushOk: 'Push succeeded', pushFail: 'Push failed',
       pushNoChannel: 'Select at least one channel',
       pushLast: 'Last push',
@@ -291,18 +293,34 @@ html[data-theme="dark"],html.dark,body.dark{--fs-accent:#60a5fa;--fs-accent-2:#8
 .frpso-empty{display:flex;flex-direction:column;align-items:center;gap:7px;padding:22px 12px;color:var(--dsw-alias-label-secondary);font-size:var(--fs-r);text-align:center;line-height:1.6}
 `
 
-    async function api(path, body) {
+    async function api(path, body, retries = 2) {
       const has = body !== undefined
-      const res = await fetch(path, {
-        method: has ? 'POST' : 'GET',
-        headers: has ? { 'content-type': 'application/json' } : undefined,
-        body: has ? JSON.stringify(body) : undefined,
-      })
-      let data = {}
-      try { data = await res.json() } catch { /* ignore */ }
-      if (!res.ok) throw new Error((data && data.error) || `HTTP ${res.status}`)
-      if (data && data.ok === false) throw new Error(data.error || 'operation failed')
-      return data
+      let lastErr = null
+      // 网络层失败（TypeError: Failed to fetch）多是连接被中间层重置或插件
+      // 正在重启，重试一次基本能成功；HTTP 错误则不重试。
+      for (let i = 0; i <= retries; i++) {
+        try {
+          const res = await fetch(path, {
+            method: has ? 'POST' : 'GET',
+            headers: has ? { 'content-type': 'application/json' } : undefined,
+            body: has ? JSON.stringify(body) : undefined,
+          })
+          let data = {}
+          try { data = await res.json() } catch { /* 非 JSON 响应 */ }
+          if (!res.ok) throw new Error((data && data.error) || `HTTP ${res.status}`)
+          if (data && data.ok === false) throw new Error(data.error || 'operation failed')
+          return data
+        } catch (e) {
+          const network = e instanceof TypeError || /Failed to fetch|NetworkError|Load failed/i.test(String(e && e.message))
+          lastErr = e
+          if (!network || i === retries) break
+          await new Promise((r) => setTimeout(r, 700 * (i + 1)))
+        }
+      }
+      const network = lastErr instanceof TypeError || /Failed to fetch|NetworkError|Load failed/i.test(String(lastErr && lastErr.message))
+      throw new Error(network
+        ? '浏览器未能连上插件（连接被中断）。可能插件正在重启或网络抖动，请稍后重试；若持续失败，刷新页面后重新操作。'
+        : (lastErr && lastErr.message) || String(lastErr))
     }
 
     function Portal({ children }) {
@@ -544,6 +562,17 @@ html[data-theme="dark"],html.dark,body.dark{--fs-accent:#60a5fa;--fs-accent-2:#8
         } catch (e) {
           setMsg({ kind: 'err', text: e.message })
         } finally { setBusy('') }
+      }
+
+      const [preview, setPreview] = useState(null)
+      const loadPreview = async () => {
+        if (preview) { setPreview(null); return }
+        try {
+          const r = await api('/web-remote-owner/push/preview')
+          setPreview({ title: r.title, markdown: r.markdown })
+        } catch (e) {
+          setMsg({ kind: 'err', text: e.message })
+        }
       }
 
       const toggleChannel = (c) => setPushForm((f) => ({
@@ -879,9 +908,15 @@ html[data-theme="dark"],html.dark,body.dark{--fs-accent:#60a5fa;--fs-accent-2:#8
                     `${new Date(d.push.last.at).toLocaleTimeString('zh-CN', { hour12: false })} · ${d.push.last.ok ? t('pushOk') : t('pushFail')}`)))
               : h('div', { className: 'frpso-hint' }, t('pushNever')),
             h('div', { className: 'frpso-row' },
+              h('button', { className: 'frpso-btn', disabled: Boolean(busy), onClick: loadPreview }, t('btnPreview')),
               h('button', { className: 'frpso-btn', disabled: Boolean(busy), onClick: testPush },
                 busy === 'pushtest' ? t('pushTesting') : t('btnPushTest')),
-              h('button', { className: 'frpso-btn primary', disabled: Boolean(busy), onClick: savePush }, t('pushSave'))))
+              h('button', { className: 'frpso-btn primary', disabled: Boolean(busy), onClick: savePush }, t('pushSave'))),
+            preview
+              ? h('div', null,
+                h('div', { className: 'frpso-cardtitle plain' }, `${t('previewTitle')} · ${preview.title}`),
+                h('pre', { className: 'frpso-pre' }, preview.markdown))
+              : null)
           : null)
     }
 
