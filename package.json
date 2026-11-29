@@ -1,6 +1,6 @@
 {
   "name": "dsh-web-remote-owner",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "自部署远程访问插件（桌面版可用）：token 门禁代理 + owner 认证 Provider + frpc 隧道 + 局域网直连 + SSH 一键部署 frps。",
   "type": "module",
   "engines": {
