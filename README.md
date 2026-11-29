@@ -71,7 +71,9 @@
 | **企业微信** | 群机器人 webhook | 群 → 群机器人 → 添加 |
 | **钉钉** | 群机器人 webhook | 智能群助手 → 添加自定义机器人 |
 | **PushPlus** | token | pushplus.plus 微信扫码登录后取「一对一推送」的 token |
-| **WxPusher** | appToken + UID | 创建应用取 appToken，关注后查 UID |
+| **WxPusher** | `SPT_…` 或 `AT_…` | **推荐 SPT**：下载 WxPusher App 扫码即得，个人自推、无需注册与 UID；也可用 `AT_` 应用 token + UID |
+
+> WxPusher 有两套机制：`SPT_` 走「极简推送」（`simple-push` 接口，自带收件人），`AT_` 走标准推送（应用 token + UID/主题）。插件按前缀自动选择。
 
 - 可同时勾选多个渠道，任一成功即算成功
 - 「发送测试」用当前表单内容直接发，**不需要先保存**（保存会重启插件）

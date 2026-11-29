@@ -1132,11 +1132,11 @@ export function apply(ctx, rawConfig) {
     .split(/[,，\s]+/).map(s => s.trim()).filter(Boolean)
     .filter(c => Object.prototype.hasOwnProperty.call(PUSH_CHANNELS, c))
 
-  /** 通用 JSON POST（http/https 都支持，便于自建中转或用本地服务做测试）。 */
+  /** 通用 JSON POST；只判 HTTP 层，业务成功与否交给各渠道自己判断（各家成功码不同）。 */
   const postJson = (url, body) => new Promise((resolve) => {
     let u
-    try { u = new URL(url) } catch { resolve({ ok: false, error: 'webhook 地址无效' }); return }
-    if (u.protocol !== 'https:' && u.protocol !== 'http:') { resolve({ ok: false, error: '只支持 http/https' }); return }
+    try { u = new URL(url) } catch { resolve({ httpOk: false, error: 'webhook 地址无效' }); return }
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') { resolve({ httpOk: false, error: '只支持 http/https' }); return }
     const payload = JSON.stringify(body)
     const mod = u.protocol === 'https:' ? https : http
     const req = mod.request({
@@ -1147,27 +1147,29 @@ export function apply(ctx, rawConfig) {
       headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) },
     }, (res) => {
       let text = ''
-      res.on('data', (c) => { if (text.length < 600) text += c })
+      res.on('data', (c) => { if (text.length < 1200) text += c })
       res.on('end', () => {
-        let parsed = null
-        try { parsed = JSON.parse(text) } catch { /* 非 JSON 响应 */ }
-        // 国内这几种机器人常见是 HTTP 200 + body 里带 errcode/code 失败
-        const bodyOk = parsed === null
-          ? true
-          : (parsed.errcode === undefined || parsed.errcode === 0)
-          && (parsed.code === undefined || parsed.code === 0 || parsed.code === 200)
-          && (parsed.success === undefined || parsed.success === true)
+        let json = null
+        try { json = JSON.parse(text) } catch { /* 非 JSON 响应 */ }
         resolve({
-          ok: res.statusCode >= 200 && res.statusCode < 300 && bodyOk,
+          httpOk: res.statusCode >= 200 && res.statusCode < 300,
           status: res.statusCode,
-          body: text.slice(0, 300),
+          text: text.slice(0, 300),
+          json,
         })
       })
     })
-    req.on('error', (e) => resolve({ ok: false, error: e.message }))
-    req.setTimeout(12000, () => { req.destroy(); resolve({ ok: false, error: '请求超时' }) })
+    req.on('error', (e) => resolve({ httpOk: false, error: e.message }))
+    req.setTimeout(12000, () => { req.destroy(); resolve({ httpOk: false, error: '请求超时' }) })
     req.write(payload)
     req.end()
+  })
+
+  /** 用渠道自己的成功语义收敛结果。 */
+  const verdict = (r, test) => ({
+    ok: Boolean(r.httpOk) && (r.json === null || r.json === undefined ? true : Boolean(test(r.json))),
+    status: r.status,
+    body: r.error ? r.error : r.text,
   })
 
   /** 推送配置快照；override 用于「测试推送」时不必先保存配置。 */
@@ -1188,38 +1190,50 @@ export function apply(ctx, rawConfig) {
   }
 
   const sendOneChannel = async (channel, title, text, p) => {
+    const full = `${title}\n${text}`
     if (channel === 'feishu') {
       if (!p.feishu) return { channel, skipped: '未填写 webhook' }
-      return { channel, ...(await postJson(p.feishu, { msg_type: 'text', content: { text: `${title}\n${text}` } })) }
+      const r = await postJson(p.feishu, { msg_type: 'text', content: { text: full } })
+      // 飞书：新版 {code:0}，旧版 {StatusCode:0}
+      return { channel, ...verdict(r, (j) => j.code === 0 || j.StatusCode === 0) }
     }
-    if (channel === 'wecom') {
-      if (!p.wecom) return { channel, skipped: '未填写 webhook' }
-      return { channel, ...(await postJson(p.wecom, { msgtype: 'text', text: { content: `${title}\n${text}` } })) }
-    }
-    if (channel === 'dingtalk') {
-      if (!p.dingtalk) return { channel, skipped: '未填写 webhook' }
-      return { channel, ...(await postJson(p.dingtalk, { msgtype: 'text', text: { content: `${title}\n${text}` } })) }
+    if (channel === 'wecom' || channel === 'dingtalk') {
+      const url = channel === 'wecom' ? p.wecom : p.dingtalk
+      if (!url) return { channel, skipped: '未填写 webhook' }
+      const r = await postJson(url, { msgtype: 'text', text: { content: full } })
+      return { channel, ...verdict(r, (j) => j.errcode === 0) }
     }
     if (channel === 'pushplus') {
       if (!p.pushplus) return { channel, skipped: '未填写 token' }
-      return {
-        channel,
-        ...(await postJson('https://www.pushplus.plus/send', {
-          token: p.pushplus, title, content: text, template: 'txt',
-        })),
-      }
+      const r = await postJson('https://www.pushplus.plus/send', {
+        token: p.pushplus, title, content: text, template: 'txt',
+      })
+      return { channel, ...verdict(r, (j) => j.code === 200) }
     }
     if (channel === 'wxpusher') {
-      if (!p.wxpusherAppToken) return { channel, skipped: '未填写 appToken' }
+      const token = p.wxpusherAppToken
+      if (!token) return { channel, skipped: '未填写 token' }
+      // SPT_ 前缀是「极简推送」：个人自推，走 simple-push，自带收件人，不需要 UID
+      if (token.startsWith('SPT_')) {
+        const r = await postJson('https://wxpusher.zjiecode.com/api/send/message/simple-push', {
+          spt: token,
+          content: full,
+          summary: title.slice(0, 99),
+          contentType: 1,
+        })
+        return { channel, ...verdict(r, (j) => j.code === 1000) }
+      }
+      // AT_ 前缀是标准推送：应用 token + UID（不填则推给所有订阅者）
       const uids = String(p.wxpusherUid || '').split(/[,，\s]+/).map(s => s.trim()).filter(Boolean)
       const body = {
-        appToken: p.wxpusherAppToken,
-        content: `${title}\n${text}`,
+        appToken: token,
+        content: full,
         summary: title.slice(0, 99),
         contentType: 1,
       }
       if (uids.length) body.uids = uids
-      return { channel, ...(await postJson('https://wxpusher.zjiecode.com/api/send/message', body)) }
+      const r = await postJson('https://wxpusher.zjiecode.com/api/send/message', body)
+      return { channel, ...verdict(r, (j) => j.code === 1000) }
     }
     return { channel, skipped: '未知渠道' }
   }
