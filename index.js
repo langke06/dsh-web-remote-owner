@@ -457,6 +457,36 @@ async function deployServer(conn, o, onStep) {
 
 // ---------- 插件装配 ----------
 
+/**
+ * 注入到 DSH 页面的存活探针（仅 Quick Tunnel 模式）。
+ *
+ * Quick Tunnel 每次重建都会换地址，而已经打开的旧标签页只会一直重连旧地址、
+ * 界面停在"正在连接…"。页面自己无法知道地址已失效，于是定期探测一个轻量端点：
+ * 连续失败就把原因直接写在页面顶部，告诉用户回电脑面板重新扫码。
+ */
+const ALIVE_SCRIPT = `<script>(function(){
+  var state = { fails: 0 };
+  function banner(){
+    if (document.getElementById('frpso-expired')) return;
+    var d = document.createElement('div');
+    d.id = 'frpso-expired';
+    d.style.cssText = 'position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:2147483000;max-width:92vw;background:#5d2424;color:#fff;border:1px solid #a34;border-radius:10px;padding:12px 44px 12px 16px;font:13px/1.7 system-ui,sans-serif;box-shadow:0 10px 30px rgba(0,0,0,.4)';
+    d.innerHTML = '<b>当前访问地址已失效</b><br>Cloudflare Quick Tunnel 每次重启都会换地址。<br>请回到电脑的「远程访问」面板，用最新的二维码重新扫码。';
+    var x = document.createElement('button');
+    x.textContent = '\\u00d7';
+    x.setAttribute('aria-label', 'close');
+    x.style.cssText = 'position:absolute;right:10px;top:6px;background:transparent;border:0;color:#fff;font-size:18px;cursor:pointer';
+    x.onclick = function(){ d.remove(); };
+    d.appendChild(x);
+    document.body.appendChild(d);
+  }
+  setInterval(function(){
+    fetch('/web-remote-owner/alive?_=' + Date.now(), { cache: 'no-store', credentials: 'same-origin' })
+      .then(function(r){ if (!r.ok) throw new Error('bad status'); state.fails = 0; })
+      .catch(function(){ state.fails++; if (state.fails >= 2) banner(); });
+  }, 12000);
+})();</script>`
+
 export function apply(ctx, rawConfig) {
   const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d }
   const cfg = {
@@ -1028,12 +1058,88 @@ export function apply(ctx, rawConfig) {
     try { fs.writeFileSync(p, JSON.stringify({ url, at: Date.now() })) } catch { /* ignore */ }
   }
 
+  /**
+   * 列出本机 tunnel 进程（cloudflared / frpc）及其命令行。
+   * 插件热重载时新实例拿不到旧实例的进程句柄，只能按命令行识别出"自己启动的"再清理。
+   */
+  const listTunnelProcesses = async () => {
+    const { execFile } = await import('node:child_process')
+    const run = (file, args) => new Promise((resolve) => {
+      try {
+        execFile(file, args, { windowsHide: true, timeout: 15000 }, (err, stdout) => resolve(err ? '' : String(stdout)))
+      } catch { resolve('') }
+    })
+    let out = ''
+    if (process.platform === 'win32') {
+      out = await run('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+        "Get-CimInstance Win32_Process -Filter \"Name='cloudflared.exe' or Name='frpc.exe'\" | ForEach-Object { $_.ProcessId.ToString() + '|' + $_.Name + '|' + $_.CommandLine }"])
+    } else {
+      out = await run('sh', ['-c', "ps -eo pid=,args= | grep -E 'cloudflared|frpc' | grep -v grep"])
+    }
+    const rows = []
+    for (const line of out.split(/\r?\n/)) {
+      const text = line.trim()
+      if (!text) continue
+      if (process.platform === 'win32') {
+        const parts = text.split('|')
+        if (parts.length < 3) continue
+        rows.push({ pid: Number(parts[0]), name: parts[1], cmd: parts.slice(2).join('|') })
+      } else {
+        const m = text.match(/^(\d+)\s+(.*)$/)
+        if (m) rows.push({ pid: Number(m[1]), name: '', cmd: m[2] })
+      }
+    }
+    return rows
+  }
+
+  /**
+   * 关闭上一个实例遗留的隧道进程。
+   * 只认命令行里带本插件路径/标志的进程，绝不动用户自己开的 cloudflared 或 frpc。
+   */
+  const killStaleTunnels = async () => {
+    const cfDir = path.join(toolsDirOf(), 'cloudflared')
+    const toml = path.join(toolsDirOf(), 'frpc-remote-owner.toml')
+    let killed = 0
+    let rows = []
+    try { rows = await listTunnelProcesses() } catch { return 0 }
+    for (const r of rows) {
+      if (!r.pid || r.pid === process.pid) continue
+      const ours = r.cmd.includes(cfDir) || r.cmd.includes(toml)
+      if (!ours) continue
+      try { process.kill(r.pid); killed++ } catch { /* 已退出 */ }
+    }
+    if (killed) await sleep(400)
+    return killed
+  }
+
   const stopCloudflare = async () => {
     const h = cfHandle
     cfHandle = null
     if (!h) return
     try { h.terminate() } catch { /* ignore */ }
     try { await h.waitForExit() } catch { /* ignore */ }
+  }
+
+  /** 探测公网地址是否已经能把请求送达（403/200 都算就绪，5xx 视为边缘未就绪）。 */
+  const probeTunnel = (url) => new Promise((resolve) => {
+    let u
+    try { u = new URL(url) } catch { resolve(false); return }
+    const req = https.request({ host: u.hostname, port: 443, path: '/', method: 'GET', timeout: 8000 }, (res) => {
+      res.resume()
+      resolve(typeof res.statusCode === 'number' && res.statusCode < 500)
+    })
+    req.on('error', () => resolve(false))
+    req.setTimeout(8000, () => { req.destroy(); resolve(false) })
+    req.end()
+  })
+
+  const waitTunnelReachable = async (url, timeoutMs) => {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      if (await probeTunnel(url)) return true
+      await sleep(2000)
+    }
+    return false
   }
 
   /**
@@ -1048,14 +1154,16 @@ export function apply(ctx, rawConfig) {
       throw new Error('Named Tunnel 需要填写对外域名（cloudflareHostname），例如 dsh.example.com')
     }
     const localPort = await ensureProxy()
+    // 先清掉上一个实例可能遗留的隧道进程（热重载时旧句柄拿不到）
+    try { await killStaleTunnels() } catch { /* ignore */ }
     const exe = await resolveCloudflared()
     state.cfPath = exe
     state.logs = ''
     state.cfUrl = ''
 
     const args = cfg.cloudflareToken
-      ? ['tunnel', '--no-autoupdate', 'run', '--token', cfg.cloudflareToken]
-      : ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${localPort}`, '--config', cfConfigPath()]
+      ? ['tunnel', '--no-autoupdate', '--protocol', 'http2', 'run', '--token', cfg.cloudflareToken]
+      : ['tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', `http://127.0.0.1:${localPort}`, '--config', cfConfigPath()]
 
     const handle = subprocess.spawn({
       argv: [exe, ...args],
@@ -1091,6 +1199,12 @@ export function apply(ctx, rawConfig) {
     state.cfKind = cfg.cloudflareToken ? 'named' : 'quick'
     // Quick Tunnel 地址每次都会变，记下来好在面板上明确提示"请重新扫码"
     if (!cfg.cloudflareToken && state.cfUrl) rememberCfUrl(state.cfUrl)
+    // cloudflared 打印出地址时边缘往往还没铺好路由，先等它真能把请求送到再算"已连接"，
+    // 否则面板显示已连接、用户点开却是 530。
+    if (!cfg.cloudflareToken && state.cfUrl) {
+      const reachable = await waitTunnelReachable(state.cfUrl, 30000)
+      if (!reachable) state.error = 'Cloudflare 边缘尚未就绪：链接可能还要再等 10-30 秒才能打开'
+    }
     return state.cfUrl
   }
 
@@ -1117,6 +1231,8 @@ export function apply(ctx, rawConfig) {
         return info()
       }
       const localPort = await ensureProxy()
+      // 同 Cloudflare 分支：先清掉上一实例遗留的 frpc
+      try { await killStaleTunnels() } catch { /* ignore */ }
       const frpcPath = await resolveFrpc()
       state.frpcPath = frpcPath
       const toolsDir = toolsDirOf()
@@ -1426,9 +1542,22 @@ export function apply(ctx, rawConfig) {
         const b = await body(req)
         return releasePortConflict(b.port)
       }) }),
+      // 页面存活探针：注入脚本定期打这个端点，失败即说明当前地址已失效
+      webServer.register({ kind: 'exact', path: '/web-remote-owner/alive', auth: 'anonymous', handler: (req, res) => {
+        res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+        res.end(JSON.stringify({ ok: true, mode: cfg.tunnelMode, at: Date.now() }))
+      } }),
     ]
     return () => { for (const d of disposers) d() }
   }, 'web-remote-owner: panel routes')
+
+  // Quick Tunnel 模式下给页面注入存活探针：地址失效时把原因直接显示出来，
+  // 而不是让用户对着"正在连接…"发呆。
+  ctx.effect(() => ctx.webServer.tapIndex((html) => {
+    if (cfg.tunnelMode !== 'cloudflare' || cfg.cloudflareToken) return html
+    if (html.indexOf('frpso-expired') !== -1) return html
+    return html.indexOf('</body>') === -1 ? html + ALIVE_SCRIPT : html.replace('</body>', ALIVE_SCRIPT + '</body>')
+  }), 'web-remote-owner: alive probe injection')
 
   // ---------- agent 工具 ----------
   ctx.effect(() => {
