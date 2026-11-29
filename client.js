@@ -50,6 +50,9 @@ window.__ModuleLoader__.load({
       cfSave: '保存并应用',
       cfSaved: '已保存，插件将重启并重新连接',
       cfPrivacy: '流量会经过 Cloudflare（TLS 在边缘终止），Cloudflare 可看到内容并记录你的源 IP。操作自己的 DSH 属于可接受权衡，但请知悉。',
+      cfUrlUnstable: '⚠ Quick Tunnel 的地址和 token 每次重启 DSH 都会变，重启后请重新扫码取新链接。',
+      cfUrlChanged: '⚠ 地址已更换：上次是 {prev}。旧链接与旧二维码已失效，请用下面的新地址重新扫码。',
+      cfNamedStable: 'Named Tunnel：地址固定，重启后无需重新扫码。',
       deployHint: '填一台有公网 IP 的 Linux（Ubuntu/Debian/CentOS，需 root）。插件会装 frps、写配置、建 systemd 服务，并用 nginx 做单端口复用（安全组只需放行一个端口）。',
       fHost: '服务器地址', fSshPort: 'SSH 端口', fUser: '用户名', fPassword: '密码',
       fPasswordSet: '已保存（留空不改）', fPasswordUnset: '请填写',
@@ -107,6 +110,9 @@ window.__ModuleLoader__.load({
       cfSave: 'Save and apply',
       cfSaved: 'Saved; the plugin restarts and reconnects',
       cfPrivacy: 'Traffic passes through Cloudflare (TLS terminates at the edge), so Cloudflare can see content and logs your source IP. Acceptable for your own DSH, but be aware.',
+      cfUrlUnstable: '⚠ A Quick Tunnel gets a new hostname and token on every DSH restart — rescan for a fresh link afterwards.',
+      cfUrlChanged: '⚠ Address changed: it was {prev}. The old link and QR code are dead — rescan with the new address below.',
+      cfNamedStable: 'Named Tunnel: the address is stable, no rescan needed after a restart.',
       deployHint: 'Enter a Linux host with a public IP (Ubuntu/Debian/CentOS, root). The plugin installs frps, writes its config, creates a systemd service, and sets up nginx single-port multiplexing so only one port must be opened.',
       fHost: 'Server address', fSshPort: 'SSH port', fUser: 'User', fPassword: 'Password',
       fPasswordSet: 'Saved (leave blank to keep)', fPasswordUnset: 'Required',
@@ -458,6 +464,15 @@ window.__ModuleLoader__.load({
         connected && d.url
           ? h('div', { className: 'frpso-card' },
             h('div', { className: 'frpso-cardtitle' }, t('publicUrl')),
+            // Cloudflare 模式下的地址稳定性提示：Quick 每次重启都会变
+            isCf
+              ? h('div', { className: `frpso-msg ${cf?.hasToken ? 'ok' : 'warn'}` },
+                cf?.hasToken
+                  ? t('cfNamedStable')
+                  : (cf?.urlChanged
+                    ? fmt(t('cfUrlChanged'), { prev: cf.previousUrl })
+                    : t('cfUrlUnstable')))
+              : null,
             h('div', { className: 'frpso-row' },
               h('input', { className: 'frpso-input mono', readOnly: true, value: d.url, onFocus: (e) => e.target.select() }),
               h('button', { className: 'frpso-btn', onClick: () => copy(d.url) }, t('btnCopy')),

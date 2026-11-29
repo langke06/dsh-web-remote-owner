@@ -512,6 +512,7 @@ export function apply(ctx, rawConfig) {
     /** 当前传输方式与实际隧道信息 */
     mode: cfg.tunnelMode,
     cfUrl: '',
+    cfPrevUrl: '',
     cfPath: '',
     cfKind: cfg.cloudflareToken ? 'named' : 'quick',
     server: { tested: false, probe: null, deploying: false, steps: null, error: null },
@@ -1009,6 +1010,24 @@ export function apply(ctx, rawConfig) {
     return p
   }
 
+  /** 记录上一次的 Quick Tunnel 地址，用于重启后提示"地址已更换"。 */
+  const cfStatePath = () => {
+    const dir = path.join(toolsDirOf(), 'cloudflared')
+    try { fs.mkdirSync(dir, { recursive: true }) } catch { /* ignore */ }
+    return path.join(dir, 'last-url.json')
+  }
+
+  const rememberCfUrl = (url) => {
+    const p = cfStatePath()
+    let prev = ''
+    try {
+      const parsed = JSON.parse(fs.readFileSync(p, 'utf8'))
+      if (parsed && typeof parsed.url === 'string') prev = parsed.url
+    } catch { /* 首次运行或文件损坏 */ }
+    state.cfPrevUrl = prev && prev !== url ? prev : ''
+    try { fs.writeFileSync(p, JSON.stringify({ url, at: Date.now() })) } catch { /* ignore */ }
+  }
+
   const stopCloudflare = async () => {
     const h = cfHandle
     cfHandle = null
@@ -1070,6 +1089,8 @@ export function apply(ctx, rawConfig) {
       tick()
     })
     state.cfKind = cfg.cloudflareToken ? 'named' : 'quick'
+    // Quick Tunnel 地址每次都会变，记下来好在面板上明确提示"请重新扫码"
+    if (!cfg.cloudflareToken && state.cfUrl) rememberCfUrl(state.cfUrl)
     return state.cfUrl
   }
 
@@ -1241,6 +1262,8 @@ export function apply(ctx, rawConfig) {
     cloudflare: {
       kind: cfg.cloudflareToken ? 'named' : 'quick',
       url: state.cfUrl,
+      previousUrl: state.cfPrevUrl,
+      urlChanged: Boolean(state.cfPrevUrl),
       hostname: cfg.cloudflareHostname,
       hasToken: Boolean(cfg.cloudflareToken),
       path: state.cfPath,
