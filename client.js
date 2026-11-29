@@ -69,6 +69,15 @@ window.__ModuleLoader__.load({
       fWebhook: 'Webhook 地址', fToken: 'Token', fAppToken: 'SPT / appToken', fUid: 'UID（可选）',
       btnPushTest: '发送测试', pushTesting: '发送中…',
       btnPreview: '预览内容', previewTitle: '推送内容预览（Markdown）',
+      cardStable: '固定访问地址（做 App / 书签用）',
+      stableHint: '开启后令牌会保存到本地，重启 DSH 地址也不变——适合把链接打包成 APK、做成书签或贴到固定位置。',
+      stableWarn: '代价：这是一个长期有效的凭据，谁拿到链接谁就能操作你的 DSH。建议只在自己设备上使用；怀疑泄露时点「换链接」立即作废旧地址（新地址同样固定）。',
+      stableOn: '已开启：重启后地址保持 {url}',
+      stableOff: '当前每次重启都会换地址，APK / 书签会失效',
+      btnStableOn: '开启固定地址',
+      btnStableOff: '恢复每次轮换',
+      stableApplied: '已切换，插件将重启生效',
+      tokenAge: '令牌创建于',
       pushOk: '推送成功', pushFail: '推送失败',
       pushNoChannel: '请至少勾选一个渠道',
       pushLast: '最近一次推送',
@@ -152,6 +161,15 @@ window.__ModuleLoader__.load({
       fWebhook: 'Webhook URL', fToken: 'Token', fAppToken: 'SPT / appToken', fUid: 'UID (optional)',
       btnPushTest: 'Send test', pushTesting: 'Sending…',
       btnPreview: 'Preview', previewTitle: 'Push content preview (Markdown)',
+      cardStable: 'Stable address (for apps & bookmarks)',
+      stableHint: 'When on, the token is saved locally so the address survives DSH restarts — suitable for packaging into an APK, a bookmark, or a fixed shortcut.',
+      stableWarn: 'Trade-off: this becomes a long-lived credential — anyone with the link can operate your DSH. Use it on your own devices only; if you suspect a leak, press "New link" to revoke it (the new address stays fixed).',
+      stableOn: 'On: the address stays {url} across restarts',
+      stableOff: 'Currently rotates on every restart, so APKs and bookmarks break',
+      btnStableOn: 'Make address stable',
+      btnStableOff: 'Back to rotating',
+      stableApplied: 'Switched; the plugin restarts to apply',
+      tokenAge: 'Token created at',
       pushOk: 'Push succeeded', pushFail: 'Push failed',
       pushNoChannel: 'Select at least one channel',
       pushLast: 'Last push',
@@ -190,6 +208,7 @@ html[data-theme="dark"],html.dark,body.dark{--fs-accent:#60a5fa;--fs-accent-2:#8
 .frpso *,.frpso-modal,.frpso-modal *,.frpso-mask *{box-sizing:border-box}
 .frpso-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:start}
 .frpso-grid>.frpso-card{min-width:0}
+.frpso-grid>.frpso-card.span2{grid-column:1/-1}
 @media (max-width:900px){.frpso-grid{grid-template-columns:minmax(0,1fr)}}
 
 .frpso-head{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
@@ -565,6 +584,12 @@ html[data-theme="dark"],html.dark,body.dark{--fs-accent:#60a5fa;--fs-accent-2:#8
       }
 
       const [preview, setPreview] = useState(null)
+      const toggleStable = () => run('stable', async () => {
+        await api('/web-remote-owner/save', { tokenMode: d?.tokenFixed ? 'rotate' : 'fixed' })
+        setMsg({ kind: 'ok', text: t('stableApplied') })
+        setTimeout(load, 2600)
+      })
+
       const loadPreview = async () => {
         if (preview) { setPreview(null); return }
         try {
@@ -735,7 +760,26 @@ html[data-theme="dark"],html.dark,body.dark{--fs-accent:#60a5fa;--fs-accent-2:#8
           ? h('div', { className: 'frpso-card' },
             h('div', { className: 'frpso-cardtitle' }, t('cardLogs')),
             h('pre', { className: 'frpso-pre' }, d.logs.split('\n').slice(-16).join('\n')))
-          : null),
+          : null,
+
+        // 固定访问地址：做 App / 书签时令牌不能每次重启都变
+        h('div', { className: 'frpso-card span2' },
+          h('div', { className: 'frpso-cardtitle' }, t('cardStable'),
+            h('span', { className: `frpso-dot ${d?.tokenFixed ? 'on' : 'off'}` })),
+          d?.tokenFixed
+            ? h('div', { className: 'frpso-msg ok' }, fmt(t('stableOn'), { url: d?.url || '——' }))
+            : h('div', { className: 'frpso-msg warn' }, t('stableOff')),
+          h('div', { className: 'frpso-hint' }, t('stableHint')),
+          h('div', { className: 'frpso-hint' }, t('stableWarn')),
+          h('div', { className: 'frpso-row' },
+            h('button', {
+              className: 'frpso-btn' + (d?.tokenFixed ? '' : ' primary'),
+              disabled: Boolean(busy),
+              onClick: toggleStable,
+            }, d?.tokenFixed ? t('btnStableOff') : t('btnStableOn')),
+            d?.tokenFixed && d?.tokenCreatedAt
+              ? h('span', { className: 'frpso-hint' }, `${t('tokenAge')} ${new Date(d.tokenCreatedAt).toLocaleString('zh-CN', { hour12: false })}`)
+              : null))),
 
         // ---- 二维码弹窗 ----
         modal && modal.kind === 'qr'

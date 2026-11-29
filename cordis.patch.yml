@@ -48,6 +48,12 @@
         lanPort: 3095
         # 局域网是否也要求令牌。关闭后同网段任何人可直接打开（面板会红色警示）
         lanRequireToken: true
+        # ── 令牌策略 ──
+        # 'rotate' = 每次启动换新令牌（默认，最安全）
+        # 'fixed'  = 令牌落盘复用，重启后地址不变（做 APK / 书签时用）
+        tokenMode: 'rotate'
+        # fixed 模式下可预置令牌；留空 = 首次生成后自动落盘
+        stableToken: ''
         # ── frpc ──
         frpcPath: ''
         # ── 服务端部署（SSH，密码存在 credentials，不写这里）──

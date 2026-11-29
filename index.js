@@ -532,12 +532,45 @@ export function apply(ctx, rawConfig) {
     pushPlusToken: String(rawConfig?.pushPlusToken || '').trim(),
     wxpusherAppToken: String(rawConfig?.wxpusherAppToken || '').trim(),
     wxpusherUid: String(rawConfig?.wxpusherUid || '').trim(),
+    // ── 令牌策略 ──
+    /** 'rotate' = 每次启动换新令牌（默认，最安全）；'fixed' = 令牌持久化，重启不变 */
+    tokenMode: String(rawConfig?.tokenMode || 'rotate').trim() === 'fixed' ? 'fixed' : 'rotate',
+    /** fixed 模式下可预置令牌；留空则首次生成后落盘复用 */
+    stableToken: String(rawConfig?.stableToken || '').trim(),
   }
+
+  /** 令牌持久化文件：fixed 模式下重启后从这里读回同一个令牌。 */
+  const tokenStatePath = () => path.join(toolsDirOf(), 'remote-owner-token.json')
+  const loadStableToken = () => {
+    if (cfg.tokenMode !== 'fixed') return { token: '', createdAt: null, source: '' }
+    if (cfg.stableToken) return { token: cfg.stableToken, createdAt: null, source: 'config' }
+    try {
+      const j = JSON.parse(fs.readFileSync(tokenStatePath(), 'utf8'))
+      if (j && typeof j.token === 'string' && j.token.length >= 16) {
+        return { token: j.token, createdAt: typeof j.at === 'number' ? j.at : null, source: 'file' }
+      }
+    } catch { /* 首次运行 */ }
+    return { token: '', createdAt: null, source: '' }
+  }
+  const saveStableToken = (token) => {
+    if (cfg.tokenMode !== 'fixed') return
+    try {
+      fs.mkdirSync(toolsDirOf(), { recursive: true })
+      fs.writeFileSync(tokenStatePath(), JSON.stringify({ token, at: Date.now() }))
+    } catch (e) {
+      console.error('[dsh-web-remote-owner] 保存固定令牌失败:', e?.message || e)
+    }
+  }
+
+  const stableInit = loadStableToken()
+  const initialStateToken = stableInit.token || newToken()
+  if (cfg.tokenMode === 'fixed' && !stableInit.token) saveStableToken(initialStateToken)
 
   const state = {
     connected: false,
     connecting: false,
-    token: newToken(),
+    token: initialStateToken,
+    tokenCreatedAt: stableInit.createdAt,
     tunnelPort: null,
     lanPort: null,
     targetOrigin: '',
@@ -1566,6 +1599,9 @@ export function apply(ctx, rawConfig) {
   const renew = async () => {
     const wasConnected = state.connected
     state.token = newToken()
+    state.tokenCreatedAt = Date.now()
+    // fixed 模式下换令牌要把新值落盘，否则重启后又回到旧令牌
+    saveStableToken(state.token)
     // 换链接会重建门禁代理，本地端口可能变化；隧道必须随之重建，
     // 否则会把流量打到已经不存在的端口上（这条路径以前只在 frp 下"碰巧"没出问题）。
     if (wasConnected) {
@@ -1629,6 +1665,9 @@ export function apply(ctx, rawConfig) {
       : Boolean(cfg.serverAddr),
     mode: cfg.tunnelMode,
     token: state.token,
+    tokenMode: cfg.tokenMode,
+    tokenFixed: cfg.tokenMode === 'fixed',
+    tokenCreatedAt: state.tokenCreatedAt || null,
     url: state.connected ? publicUrl() : '',
     qr: withImages ? await qrOf() : '',
     lan: await lanInfo(withImages),
@@ -1763,6 +1802,7 @@ export function apply(ctx, rawConfig) {
     'tunnelMode', 'cloudflaredPath', 'cloudflareToken', 'cloudflareHostname', 'cloudflaredDownloadUrl',
     'pushEnabled', 'pushChannels', 'pushFeishuWebhook', 'pushWecomWebhook', 'pushDingtalkWebhook',
     'pushPlusToken', 'wxpusherAppToken', 'wxpusherUid',
+    'tokenMode', 'stableToken',
   ]
 
   const saveConfig = async (fields) => {
@@ -1886,6 +1926,8 @@ export function apply(ctx, rawConfig) {
           pushPlusToken: { type: 'string', description: 'configure：PushPlus token' },
           wxpusherAppToken: { type: 'string', description: 'configure：WxPusher appToken' },
           wxpusherUid: { type: 'string', description: 'configure：WxPusher uid，多个用逗号分隔' },
+          tokenMode: { type: 'string', enum: ['rotate', 'fixed'], description: 'configure：令牌策略；fixed = 重启后地址不变（做 APK/书签用），rotate = 每次换新令牌' },
+          stableToken: { type: 'string', description: 'configure：fixed 模式下预置令牌，留空则首次生成后落盘复用' },
         },
         required: ['action'],
         additionalProperties: false,
