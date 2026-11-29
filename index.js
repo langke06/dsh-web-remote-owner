@@ -1238,13 +1238,21 @@ export function apply(ctx, rawConfig) {
     return { ok: results.some(r => r.ok === true), results, channels: p.channels }
   }
 
-  /** 组装"地址已更新"通知正文。 */
-  const buildNotifyText = (url) => {
+  /** 组装"链接变化"通知；区分「地址变了」和「只是 token 换了」两种情况。 */
+  const buildNotifyContent = (url, meta) => {
+    const m = meta || {}
     const modeLabel = cfg.tunnelMode === 'cloudflare'
       ? (cfg.cloudflareToken ? 'Cloudflare Named（固定域名）' : 'Cloudflare Quick（随机域名）')
       : 'frp 自建服务器'
+    // 地址没变、只是 token 轮换（frp 模式每次重启都会这样）
+    const tokenOnly = m.first === false && m.addressChanged === false
+    const title = tokenOnly ? '【DSH】访问令牌已更新' : '【DSH】远程访问地址已更新'
+    const finalTitle = m.test ? '【测试】' + title : title
+    const head = tokenOnly
+      ? '地址没变，但访问令牌换了：旧链接里的 token 已失效，请用下面这条新链接。'
+      : '旧的链接与二维码已失效，请用下面的新地址。'
     const lines = [
-      '旧的链接与二维码已失效，请用下面的新地址。',
+      head,
       '',
       url,
       '',
@@ -1254,22 +1262,46 @@ export function apply(ctx, rawConfig) {
     if (cfg.lanEnabled && state.lanLinks.length) {
       lines.push('', '局域网（同一 WiFi 可用）：', ...state.lanLinks.slice(0, 3).map(l => l.url))
     }
-    return lines.join('\n')
+    return { title: finalTitle, text: lines.join('\n') }
   }
 
-  const notifyAddressChanged = async (url, override) =>
-    sendPush('【DSH】远程访问地址已更新', buildNotifyText(url), override)
+  const notifyAddressChanged = async (url, override, meta) => {
+    const { title, text } = buildNotifyContent(url, meta)
+    return sendPush(title, text, override)
+  }
 
-  // 记录已通知过的地址，避免同一条链接重复推送
-  let notifiedUrl = ''
+  // 记录已通知过的链接，避免同一条链接重复推送。
+  // 必须落盘：插件重启后内存会清空，否则「地址没变、只是 token 换了」会被误判成地址变化。
+  const pushStatePath = () => path.join(toolsDirOf(), 'push-last.json')
+  const loadNotified = () => {
+    try {
+      const j = JSON.parse(fs.readFileSync(pushStatePath(), 'utf8'))
+      return {
+        url: typeof j?.url === 'string' ? j.url : '',
+        base: typeof j?.base === 'string' ? j.base : '',
+      }
+    } catch { return { url: '', base: '' } }
+  }
+  const saveNotified = (n) => {
+    try { fs.writeFileSync(pushStatePath(), JSON.stringify(n)) } catch { /* ignore */ }
+  }
+  let notified = loadNotified()
+
   const maybeNotifyAddressChange = async () => {
     if (!cfg.pushEnabled) return
     const url = publicUrl()
-    if (!url || url === notifiedUrl) return
-    notifiedUrl = url
+    if (!url) return
+    if (url === notified.url) return
+    const base = url.split('?')[0]
+    const meta = {
+      first: notified.base === '',
+      addressChanged: notified.base === '' ? true : notified.base !== base,
+    }
+    notified = { url, base }
+    saveNotified(notified)
     try {
-      const r = await notifyAddressChanged(url)
-      state.push = { at: Date.now(), url, ok: r.ok, error: r.error, results: r.results }
+      const r = await notifyAddressChanged(url, undefined, meta)
+      state.push = { at: Date.now(), url, ok: r.ok, error: r.error, results: r.results, tokenOnly: !meta.first && !meta.addressChanged }
       if (!r.ok) console.warn('[dsh-web-remote-owner] 推送未成功:', JSON.stringify(r.results || r.error))
     } catch (e) {
       state.push = { at: Date.now(), url, ok: false, error: e?.message || String(e) }
@@ -1520,8 +1552,12 @@ export function apply(ctx, rawConfig) {
     return { ...base, links }
   }
 
-  const info = async (withImages = true) => ({
-    ok: true,
+  /** 去掉 undefined 等无法无损 JSON 往返的值（工具返回值必须是严格 JSON）。 */
+  const safeJson = (v) => {
+    try { return JSON.parse(JSON.stringify(v === undefined ? null : v)) } catch { return null }
+  }
+
+  const info = async (withImages = true) => ({    ok: true,
     connected: state.connected,
     connecting: state.connecting,
     configured: cfg.tunnelMode === 'cloudflare'
@@ -1553,7 +1589,7 @@ export function apply(ctx, rawConfig) {
       enabled: cfg.pushEnabled,
       channels: enabledPushChannels(),
       available: PUSH_CHANNELS,
-      last: state.push,
+      last: safeJson(state.push),
     },
     server: { ...state.server },
     config: {
@@ -1732,7 +1768,7 @@ export function apply(ctx, rawConfig) {
       webServer.register({ kind: 'exact', path: '/web-remote-owner/push/test', auth: 'required', handler: wrap(async (req) => {
         const b = await body(req)
         const url = publicUrl() || '(尚未连接，暂无地址)'
-        const r = await notifyAddressChanged(url, b)
+        const r = await notifyAddressChanged(url, b, { test: true, first: false, addressChanged: true })
         state.push = { at: Date.now(), url, ok: r.ok, error: r.error, results: r.results, test: true }
         return { ...r, test: true }
       }) }),
@@ -1798,7 +1834,7 @@ export function apply(ctx, rawConfig) {
         if (a === 'release_port') return releasePortConflict(args.port)
         if (a === 'push_test') {
           const url = publicUrl() || '(尚未连接，暂无地址)'
-          const r = await notifyAddressChanged(url)
+          const r = await notifyAddressChanged(url, undefined, { test: true, first: false, addressChanged: true })
           state.push = { at: Date.now(), url, ok: r.ok, error: r.error, results: r.results, test: true }
           return { ...r, test: true, channels: enabledPushChannels() }
         }
