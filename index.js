@@ -127,6 +127,29 @@ export function lanAddresses() {
   return out
 }
 
+/**
+ * 给局域网地址打分排序，让最可能「手机能直接访问」的排在前面。
+ * 打分偏好真实私网段，惩罚虚拟网卡与热点网段；
+ * 手机正从某个地址访问面板时，客户端会把它提到主位（见 client.js「当前入口」）。
+ * @param links 待排序的地址
+ * @returns 新的已排序数组（附 score 字段，便于调试）
+ */
+export function rankLanLinks(links) {
+  const virtualRe = /virtualbox|vmware|hyper-?v|vethernet|bluetooth|docker|wsl|tap|tun\d|zerotier|tailscale|npcap|loopback|nodebabylink|link-local/i
+  const privateRe = /^(192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/
+  const scored = links.map((l) => {
+    let score = 0
+    if (privateRe.test(l.address)) score += 100
+    if (virtualRe.test(l.name)) score -= 60
+    // 10.222.222.1 这类点对点/移动热点地址通常不可达
+    if (/^10\.222\./.test(l.address)) score -= 20
+    // 192.168.137.x 是 Windows 移动热点默认网段：热点未激活时手机不可达
+    if (/^192\.168\.137\./.test(l.address)) score -= 30
+    return { ...l, score }
+  })
+  return scored.sort((a, b) => b.score - a.score)
+}
+
 // ---------- SSH / frps 服务端部署 ----------
 
 export function shQuote(v) {
@@ -813,30 +836,48 @@ export function apply(ctx, rawConfig) {
 
   const publicUrl = () => (cfg.serverAddr ? `http://${cfg.serverAddr}:${cfg.remotePort}/?token=${state.token}` : '')
 
-  let qrCache = { token: '', dataUrl: '' }
-  const qrOf = async () => {
-    const url = publicUrl()
-    if (!state.connected || !url) return ''
-    if (qrCache.token === state.token && qrCache.dataUrl) return qrCache.dataUrl
-    const dataUrl = await QRCode.toDataURL(url, { margin: 1, width: 320 })
-    qrCache = { token: state.token, dataUrl }
+  // 二维码缓存：token 变化后 URL 变化，缓存键随之失效
+  const qrStore = new Map()
+  const qrFor = async (text, width) => {
+    if (!text) return ''
+    const key = `${state.token}|${width}|${text}`
+    const hit = qrStore.get(key)
+    if (hit !== undefined) return hit
+    const dataUrl = await QRCode.toDataURL(text, { margin: 1, width })
+    qrStore.set(key, dataUrl)
+    if (qrStore.size > 48) qrStore.delete(qrStore.keys().next().value)
     return dataUrl
   }
 
-  const info = async () => ({
+  const qrOf = async () => {
+    if (!state.connected || !publicUrl()) return ''
+    return qrFor(publicUrl(), 320).catch(() => '')
+  }
+
+  /** 局域网面板数据：按可达性排序，主地址给大码，其余给小码。 */
+  const lanInfo = async (withImages = true) => {
+    const base = { enabled: cfg.lanEnabled, requireToken: cfg.lanRequireToken, port: state.lanPort, links: [] }
+    if (!cfg.lanEnabled || state.lanLinks.length === 0) return base
+    const ranked = rankLanLinks(state.lanLinks)
+    const links = await Promise.all(ranked.map(async (l, i) => ({
+      name: l.name,
+      address: l.address,
+      url: l.url,
+      primary: i === 0,
+      qr: withImages ? await qrFor(l.url, i === 0 ? 280 : 150).catch(() => '') : '',
+    })))
+    return { ...base, links }
+  }
+
+  const info = async (withImages = true) => ({
     ok: true,
     connected: state.connected,
     connecting: state.connecting,
     configured: Boolean(cfg.serverAddr),
     token: state.token,
     url: state.connected ? publicUrl() : '',
-    qr: await qrOf().catch(() => ''),
-    lan: {
-      enabled: cfg.lanEnabled,
-      requireToken: cfg.lanRequireToken,
-      port: state.lanPort,
-      links: state.lanLinks,
-    },
+    qr: withImages ? await qrOf() : '',
+    lan: await lanInfo(withImages),
     tunnelPort: state.tunnelPort,
     targetOrigin: state.targetOrigin,
     error: state.error,
@@ -1019,7 +1060,7 @@ export function apply(ctx, rawConfig) {
       },
       async execute(args) {
         const a = String(args?.action || '')
-        if (a === 'info' || a === 'status') return info()
+        if (a === 'info' || a === 'status') return info(false)
         if (a === 'connect') return connect()
         if (a === 'disconnect') return disconnect()
         if (a === 'renew') return renew()

@@ -26,6 +26,11 @@ window.__ModuleLoader__.load({
       lanLinks: '同 WiFi 下用这些地址访问', lanNoLinks: '未检测到局域网地址',
       lanPort: '局域网端口', lanRequireToken: '局域网也要求令牌',
       lanWarn: '已关闭令牌校验：同一网段任何人都能直接打开这个 DSH，包括改配置、跑工具。仅在可信网络下使用。',
+      lanScanHint: '手机连同一个 WiFi，扫这个码直接打开（无需输入地址）',
+      lanOthers: '其他网卡地址（上面扫不开就试这些）',
+      lanQrAlt: '局域网访问二维码',
+      btnQr: '二维码',
+      curEntry: '当前入口',
       cardServer: '① 自己的服务器（一键部署 frps）',
       serverHint: '填一台有公网 IP 的 Linux（Ubuntu/Debian/CentOS，需 root）。插件会自动装 frps、写配置、建 systemd 服务，并用 nginx 做单端口复用（安全组只需放行一个端口）。',
       fHost: '服务器地址', fSshPort: 'SSH 端口', fUser: '用户名', fPassword: '密码',
@@ -53,6 +58,11 @@ window.__ModuleLoader__.load({
       lanLinks: 'Open one of these on the same WiFi', lanNoLinks: 'No LAN address detected',
       lanPort: 'LAN port', lanRequireToken: 'Require token on LAN',
       lanWarn: 'Token check is off: anyone on the same network can open this DSH, change settings and run tools. Use only on a trusted network.',
+      lanScanHint: 'On the same WiFi, scan this code to open directly (no address typing)',
+      lanOthers: 'Other interface addresses (try these if the one above fails)',
+      lanQrAlt: 'LAN access QR code',
+      btnQr: 'QR',
+      curEntry: 'current',
       cardServer: '① Your own server (one-click frps)',
       serverHint: 'Enter a Linux host with a public IP (Ubuntu/Debian/CentOS, root). The plugin installs frps, writes its config, creates a systemd service, and sets up nginx single-port multiplexing so only one port must be opened.',
       fHost: 'Server address', fSshPort: 'SSH port', fUser: 'User', fPassword: 'Password',
@@ -105,6 +115,8 @@ window.__ModuleLoader__.load({
 .frpso-hint{font-size:12px;color:var(--dsw-alias-label-secondary);line-height:1.6}
 .frpso-qr{display:flex;justify-content:center;padding:4px 0}
 .frpso-qr img{width:220px;height:220px;border-radius:10px;background:#fff;padding:8px}
+.frpso-qr.small{padding:2px 0}
+.frpso-qr.small img{width:150px;height:150px}
 .frpso-pre{background:var(--dsw-alias-bg-layer-2);border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:10px 12px;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:11.5px;white-space:pre-wrap;word-break:break-all;max-height:220px;overflow:auto;margin:0;color:var(--dsw-alias-label-secondary)}
 .frpso-step{display:flex;gap:9px;font-size:12px;padding:4px 0;line-height:1.5;border-bottom:1px dashed var(--dsw-alias-border-l1)}
 .frpso-step:last-child{border-bottom:none}
@@ -153,6 +165,7 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState('')
       const [msg, setMsg] = useState(null)
       const [steps, setSteps] = useState(null)
+      const [lanQr, setLanQr] = useState('')
       const [serverForm, setServerForm] = useState({ sshHost: '', sshPort: 22, sshUser: 'root', password: '', frpsVersion: '0.72.0', remotePort: 8129, bindPort: 7000, multiplex: true })
       const timer = useRef(null)
 
@@ -217,6 +230,17 @@ window.__ModuleLoader__.load({
       const label = connecting ? t('connecting') : connected ? t('connected') : (d?.configured ? t('disconnected') : t('notConfigured'))
       const lan = d?.lan
 
+      // 局域网：把「当前正在用的地址」提到主位，其余按可达性排在后面
+      const currentHost = (typeof window !== 'undefined' && window.location) ? window.location.hostname : ''
+      const lanLinks = (lan?.links || []).slice()
+      const hitIdx = lanLinks.findIndex((l) => l.address === currentHost)
+      if (hitIdx > 0) {
+        const [picked] = lanLinks.splice(hitIdx, 1)
+        lanLinks.unshift(picked)
+      }
+      const lanPrimary = lanLinks[0]
+      const lanOthers = lanLinks.slice(1)
+
       return h('div', { className: 'frpso' },
         h('style', null, CSS),
         h('div', { className: 'frpso-head' },
@@ -261,13 +285,30 @@ window.__ModuleLoader__.load({
             h('span', { style: { fontSize: '12px', fontWeight: 400, color: 'var(--dsw-alias-label-secondary)' } }, lan?.enabled ? t('lanOn') : t('lanOff'))),
           h('div', { className: 'frpso-row' },
             h('button', { className: 'frpso-btn', disabled: Boolean(busy), onClick: toggleLan }, lan?.enabled ? t('lanOff') : t('lanEnable'))),
-          lan?.enabled && lan.links && lan.links.length
+          lan?.enabled && lanPrimary
             ? h('div', null,
-              h('div', { className: 'frpso-hint' }, t('lanLinks')),
-              lan.links.map((l) => h('div', { className: 'frpso-linkrow', key: l.address },
-                h('span', { className: 'tag' }, `${l.name} `),
-                h('input', { className: 'frpso-input mono', readOnly: true, value: l.url, onFocus: (e) => e.target.select() }),
-                h('button', { className: 'frpso-btn', onClick: () => copy(l.url) }, t('btnCopy')))))
+              h('div', { className: 'frpso-hint' }, t('lanScanHint')),
+              lanPrimary.qr ? h('div', { className: 'frpso-qr' }, h('img', { src: lanPrimary.qr, alt: t('lanQrAlt') })) : null,
+              h('div', { className: 'frpso-linkrow' },
+                h('span', { className: 'tag' }, `${lanPrimary.name}${lanPrimary.address === currentHost ? ' · ' + t('curEntry') : ''}`),
+                h('input', { className: 'frpso-input mono', readOnly: true, value: lanPrimary.url, onFocus: (e) => e.target.select() }),
+                h('button', { className: 'frpso-btn', onClick: () => copy(lanPrimary.url) }, t('btnCopy'))),
+              lanOthers.length
+                ? h('div', null,
+                  h('div', { className: 'frpso-hint' }, t('lanOthers')),
+                  lanOthers.map((l) => h('div', { key: l.address },
+                    h('div', { className: 'frpso-linkrow' },
+                      h('span', { className: 'tag' }, `${l.name}${l.address === currentHost ? ' · ' + t('curEntry') : ''}`),
+                      h('input', { className: 'frpso-input mono', readOnly: true, value: l.url, onFocus: (e) => e.target.select() }),
+                      h('button', {
+                        className: 'frpso-btn',
+                        onClick: () => setLanQr(lanQr === l.address ? '' : l.address),
+                      }, t('btnQr')),
+                      h('button', { className: 'frpso-btn', onClick: () => copy(l.url) }, t('btnCopy'))),
+                    lanQr === l.address && l.qr
+                      ? h('div', { className: 'frpso-qr small' }, h('img', { src: l.qr, alt: t('lanQrAlt') }))
+                      : null)))
+                : null)
             : lan?.enabled ? h('div', { className: 'frpso-hint' }, t('lanNoLinks')) : null,
           lan?.enabled && !lan.requireToken ? h('div', { className: 'frpso-msg warn' }, t('lanWarn')) : null),
 
