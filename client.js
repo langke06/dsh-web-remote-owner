@@ -78,6 +78,12 @@ window.__ModuleLoader__.load({
       btnStableOff: '恢复每次轮换',
       stableApplied: '已切换，插件将重启生效',
       tokenAge: '令牌创建于',
+      renewTitle: '确认更换访问令牌？',
+      renewWarnFixed: '当前是固定地址模式。更换后旧地址会立即永久失效：已打包的 APK、已保存的书签、推送过的链接全部作废，需要重新获取并更新。',
+      renewWarnRotate: '更换后旧链接立即失效，需要重新获取新链接。',
+      renewHint: '只有在你怀疑链接泄露时才需要更换。',
+      btnRenewConfirm: '确认更换',
+      btnCancel: '取消',
       pushOk: '推送成功', pushFail: '推送失败',
       pushNoChannel: '请至少勾选一个渠道',
       pushLast: '最近一次推送',
@@ -170,6 +176,12 @@ window.__ModuleLoader__.load({
       btnStableOff: 'Back to rotating',
       stableApplied: 'Switched; the plugin restarts to apply',
       tokenAge: 'Token created at',
+      renewTitle: 'Rotate the access token?',
+      renewWarnFixed: 'Stable address mode is on. Rotating permanently invalidates the current address: any packaged APK, saved bookmark, or pushed link stops working and must be updated.',
+      renewWarnRotate: 'The current link stops working immediately; you need to grab the new one.',
+      renewHint: 'Only needed if you suspect the link leaked.',
+      btnRenewConfirm: 'Rotate now',
+      btnCancel: 'Cancel',
       pushOk: 'Push succeeded', pushFail: 'Push failed',
       pushNoChannel: 'Select at least one channel',
       pushLast: 'Last push',
@@ -674,7 +686,7 @@ html[data-theme="dark"],html.dark,body.dark{--fs-accent:#60a5fa;--fs-accent-2:#8
                 : connected
                   ? h('button', { className: 'frpso-btn danger', disabled: Boolean(busy), onClick: () => run('dc', async () => { setD(await api('/web-remote-owner/disconnect')) }) }, t('btnDisconnect'))
                   : h('button', { className: 'frpso-btn primary', disabled: Boolean(busy) || !d?.configured, onClick: () => run('cc', async () => { setD(await api('/web-remote-owner/connect')) }) }, t('btnConnect')),
-              h('button', { className: 'frpso-btn', disabled: Boolean(busy), onClick: () => run('rn', async () => { setD(await api('/web-remote-owner/renew')) }) }, t('btnRenew')))),
+              h('button', { className: 'frpso-btn', disabled: Boolean(busy), onClick: () => setModal({ kind: 'renew' }) }, t('btnRenew')))),
           h('div', { className: 'frpso-kv' },
             h('div', { className: 'item' },
               h('span', { className: 'k' }, isCf ? 'CF' : 'frps'),
@@ -780,6 +792,25 @@ html[data-theme="dark"],html.dark,body.dark{--fs-accent:#60a5fa;--fs-accent-2:#8
             d?.tokenFixed && d?.tokenCreatedAt
               ? h('span', { className: 'frpso-hint' }, `${t('tokenAge')} ${new Date(d.tokenCreatedAt).toLocaleString('zh-CN', { hour12: false })}`)
               : null))),
+
+        // ---- 换链接二次确认 ----
+        modal && modal.kind === 'renew'
+          ? h(Modal, { title: t('renewTitle'), onClose: () => setModal(null) },
+            h('div', { className: 'frpso-msg warn' },
+              fmt(d?.tokenFixed ? t('renewWarnFixed') : t('renewWarnRotate'), {})),
+            h('div', { className: 'frpso-hint' }, t('renewHint')),
+            d?.url ? h('div', { className: 'frpso-kv' },
+              h('div', { className: 'item wide' },
+                h('span', { className: 'k' }, '当前'),
+                h('span', { className: 'v' }, d.url))) : null,
+            h('div', { className: 'frpso-row' },
+              h('button', { className: 'frpso-btn', onClick: () => setModal(null) }, t('btnCancel')),
+              h('button', {
+                className: 'frpso-btn danger',
+                disabled: Boolean(busy),
+                onClick: () => { setModal(null); run('rn', async () => { setD(await api('/web-remote-owner/renew')) }) },
+              }, t('btnRenewConfirm'))))
+          : null,
 
         // ---- 二维码弹窗 ----
         modal && modal.kind === 'qr'
