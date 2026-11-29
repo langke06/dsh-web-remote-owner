@@ -22,6 +22,7 @@
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import http from 'node:http'
+import https from 'node:https'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -482,6 +483,15 @@ export function apply(ctx, rawConfig) {
     bindPort: num(rawConfig?.bindPort, 7000),
     multiplex: rawConfig?.multiplex !== false,
     frpsDownloadUrl: String(rawConfig?.frpsDownloadUrl || '').trim(),
+    // ── 传输方式：frp（自建服务器）或 cloudflare（Cloudflare Tunnel）──
+    tunnelMode: String(rawConfig?.tunnelMode || 'frp').trim() === 'cloudflare' ? 'cloudflare' : 'frp',
+    cloudflaredPath: String(rawConfig?.cloudflaredPath || '').trim(),
+    /** Named Tunnel 的 token；留空 = Quick Tunnel（零账号，随机域名） */
+    cloudflareToken: String(rawConfig?.cloudflareToken || '').trim(),
+    /** Named Tunnel 的对外域名，如 dsh.example.com（Quick 模式不用填） */
+    cloudflareHostname: String(rawConfig?.cloudflareHostname || '').trim(),
+    /** 自定义 cloudflared 下载地址（内网/镜像） */
+    cloudflaredDownloadUrl: String(rawConfig?.cloudflaredDownloadUrl || '').trim(),
   }
 
   const state = {
@@ -499,12 +509,18 @@ export function apply(ctx, rawConfig) {
     updatedAt: Date.now(),
     frpcPath: '',
     tomlPath: '',
+    /** 当前传输方式与实际隧道信息 */
+    mode: cfg.tunnelMode,
+    cfUrl: '',
+    cfPath: '',
+    cfKind: cfg.cloudflareToken ? 'named' : 'quick',
     server: { tested: false, probe: null, deploying: false, steps: null, error: null },
   }
 
   let tunnelServer = null
   let lanServer = null
   let frpcHandle = null
+  let cfHandle = null
 
   const denied = `<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>需要访问令牌</title></head><body style="font-family:system-ui;background:#0f1216;color:#e6ebf2;padding:32px;line-height:1.7">
@@ -873,18 +889,212 @@ export function apply(ctx, rawConfig) {
 
   const tail = () => state.logs.split('\n').map(s => s.trim()).filter(Boolean).pop() || '（无输出）'
 
+  // ---------- Cloudflare Tunnel ----------
+
+  /** cloudflared 发行资产名（按平台/架构）。 */
+  const cloudflaredAsset = () => {
+    const plat = process.platform
+    const arch = process.arch === 'x64' ? 'amd64'
+      : process.arch === 'arm64' ? 'arm64'
+        : process.arch === 'ia32' ? '386' : process.arch
+    if (plat === 'win32') return { file: `cloudflared-windows-${arch}.exe`, exe: 'cloudflared.exe', tgz: false }
+    if (plat === 'darwin') return { file: `cloudflared-darwin-${arch}.tgz`, exe: 'cloudflared', tgz: true }
+    return { file: `cloudflared-linux-${arch}`, exe: 'cloudflared', tgz: false }
+  }
+
+  const downloadTo = (url, dest, redirects = 5) => new Promise((resolve, reject) => {
+    const file = fs.createWriteStream(dest)
+    const req = https.get(url, { headers: { 'user-agent': 'dsh-web-remote-owner' } }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
+        res.resume()
+        file.close()
+        try { fs.rmSync(dest, { force: true }) } catch { /* ignore */ }
+        resolve(downloadTo(new URL(res.headers.location, url).href, dest, redirects - 1))
+        return
+      }
+      if (res.statusCode !== 200) {
+        res.resume()
+        file.close()
+        try { fs.rmSync(dest, { force: true }) } catch { /* ignore */ }
+        reject(new Error(`HTTP ${res.statusCode}`))
+        return
+      }
+      const total = Number(res.headers['content-length'] || 0)
+      let got = 0
+      let lastTick = 0
+      res.on('data', (chunk) => {
+        got += chunk.length
+        // 每 2MB 把进度写进错误栏，面板能看到"卡住"还是"在走"
+        if (got - lastTick > 2 * 1024 * 1024) {
+          lastTick = got
+          state.error = `正在下载 cloudflared：${(got / 1048576).toFixed(1)}${total ? ' / ' + (total / 1048576).toFixed(1) : ''} MB`
+        }
+      })
+      res.pipe(file)
+      file.on('finish', () => file.close(() => resolve({ dest, bytes: got })))
+    })
+    req.on('error', (e) => {
+      try { file.close() } catch { /* ignore */ }
+      try { fs.rmSync(dest, { force: true }) } catch { /* ignore */ }
+      reject(e)
+    })
+    // 空闲超时（不是总时长）：连接建立后 20 秒没有任何数据就换下一个源，
+    // 避免在 GitHub 直连被限速时干等几分钟。
+    req.setTimeout(20000, () => req.destroy(new Error('download stalled (no data in 20s)')))
+  })
+
+  /** 下载 cloudflared（镜像优先 → GitHub → 备用镜像），返回可执行文件路径。 */
+  const downloadCloudflared = async (dir) => {
+    const { file, exe, tgz } = cloudflaredAsset()
+    const base = 'https://github.com/cloudflare/cloudflared/releases/latest/download/'
+    const urls = []
+    if (cfg.cloudflaredDownloadUrl) urls.push(cfg.cloudflaredDownloadUrl)
+    // 镜像优先：GitHub 直连在国内常见"能连上但不走数据"，空闲超时会白等 20 秒才切换
+    urls.push(`https://ghfast.top/${base}${file}`, base + file, `https://gh-proxy.com/${base}${file}`)
+    const target = path.join(dir, exe)
+    const staging = path.join(dir, tgz ? 'cloudflared.tgz' : `download-${exe}`)
+    let lastErr = null
+    for (const u of urls) {
+      try {
+        const r = await downloadTo(u, staging)
+        if (!r || r.bytes < 1024 * 1024) throw new Error(`下载内容过小（${r ? r.bytes : 0} 字节）`)
+        lastErr = null
+        break
+      } catch (e) {
+        lastErr = e
+        try { fs.rmSync(staging, { force: true }) } catch { /* ignore */ }
+      }
+    }
+    if (lastErr) {
+      throw new Error(`下载 cloudflared 失败（${lastErr?.message || lastErr}）：可配置 cloudflaredDownloadUrl 指向自有镜像`)
+    }
+    if (tgz) {
+      const { execFileSync } = await import('node:child_process')
+      execFileSync('tar', ['-xzf', staging, '-C', dir])
+      try { fs.rmSync(staging, { force: true }) } catch { /* ignore */ }
+    } else {
+      fs.renameSync(staging, target)
+    }
+    if (process.platform !== 'win32') { try { fs.chmodSync(target, 0o755) } catch { /* ignore */ } }
+    state.cfPath = target
+    return target
+  }
+
+  /** 定位 cloudflared：配置路径 → PATH → 工具目录；都没有就下载。 */
+  const resolveCloudflared = async () => {
+    const subprocess = ctx.get('subprocess')
+    const dir = path.join(toolsDirOf(), 'cloudflared')
+    try { fs.mkdirSync(dir, { recursive: true }) } catch { /* ignore */ }
+    const exeName = process.platform === 'win32' ? 'cloudflared.exe' : 'cloudflared'
+    const candidates = []
+    if (cfg.cloudflaredPath) candidates.push(cfg.cloudflaredPath)
+    if (subprocess) { try { candidates.push(await subprocess.resolveExecutable('cloudflared')) } catch { /* 不在 PATH 中 */ } }
+    candidates.push(path.join(dir, exeName))
+    for (const c of candidates) {
+      try { if (c && fs.existsSync(c)) return c } catch { /* ignore */ }
+    }
+    state.error = 'cloudflared 未找到，正在自动下载（约 20-40MB）…'
+    const downloaded = await downloadCloudflared(dir)
+    state.error = null
+    return downloaded
+  }
+
+  /** Quick Tunnel 用独立空配置，避免受用户 ~/.cloudflared/config.yaml 影响。 */
+  const cfConfigPath = () => {
+    const dir = path.join(toolsDirOf(), 'cloudflared')
+    try { fs.mkdirSync(dir, { recursive: true }) } catch { /* ignore */ }
+    const p = path.join(dir, 'config.yml')
+    const body = '# managed by dsh-web-remote-owner (quick tunnel)\n# 独立配置文件，避免与用户 ~/.cloudflared/config.yaml 冲突\nno-autoupdate: true\n'
+    try { fs.writeFileSync(p, body) } catch { /* ignore */ }
+    return p
+  }
+
+  const stopCloudflare = async () => {
+    const h = cfHandle
+    cfHandle = null
+    if (!h) return
+    try { h.terminate() } catch { /* ignore */ }
+    try { await h.waitForExit() } catch { /* ignore */ }
+  }
+
+  /**
+   * 启动 Cloudflare Tunnel。
+   * Quick：零账号零域名，cloudflared 分配 *.trycloudflare.com（每次重启会变）。
+   * Named：用 token 跑固定域名隧道（需同时填 cloudflareHostname）。
+   */
+  const startCloudflare = async () => {
+    const subprocess = ctx.get('subprocess')
+    if (!subprocess) throw new Error('当前 profile 没有 subprocess 服务，无法启动 cloudflared')
+    if (cfg.cloudflareToken && !cfg.cloudflareHostname) {
+      throw new Error('Named Tunnel 需要填写对外域名（cloudflareHostname），例如 dsh.example.com')
+    }
+    const localPort = await ensureProxy()
+    const exe = await resolveCloudflared()
+    state.cfPath = exe
+    state.logs = ''
+    state.cfUrl = ''
+
+    const args = cfg.cloudflareToken
+      ? ['tunnel', '--no-autoupdate', 'run', '--token', cfg.cloudflareToken]
+      : ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${localPort}`, '--config', cfConfigPath()]
+
+    const handle = subprocess.spawn({
+      argv: [exe, ...args],
+      cwd: path.dirname(exe),
+      stdio: { stdin: 'ignore', stdout: { maxBytes: 131072 }, stderr: { maxBytes: 131072 } },
+      graceMs: 3000,
+    })
+    cfHandle = handle
+    let settled = false
+    void handle.done.then(() => { settled = true }, () => { settled = true })
+    const offsets = { stdout: 0, stderr: 0 }
+    const started = Date.now()
+    const quickRe = /(https:\/\/[a-z0-9-]+\.trycloudflare\.com)/i
+    const namedRe = /(Registered tunnel connection|Connection [0-9a-f-]+ registered|Registered tunnel connection)/i
+
+    await new Promise((resolve, reject) => {
+      const tick = () => {
+        readNew(handle, offsets)
+        if (!cfg.cloudflareToken) {
+          const m = state.logs.match(quickRe)
+          if (m) { state.cfUrl = m[1]; resolve(); return }
+        } else if (namedRe.test(state.logs)) {
+          state.cfUrl = `https://${cfg.cloudflareHostname}`
+          resolve()
+          return
+        }
+        if (settled) { reject(new Error(`cloudflared 异常退出：${tail()}`)); return }
+        if (Date.now() - started > 45000) { reject(new Error(`等待 Cloudflare 隧道就绪超时：${tail()}`)); return }
+        ctx.timeout(tick, 250)
+      }
+      tick()
+    })
+    state.cfKind = cfg.cloudflareToken ? 'named' : 'quick'
+    return state.cfUrl
+  }
+
   const connect = async () => {
     if (state.connecting) throw new Error('正在连接，请稍候')
     if (state.connected) return info()
-    if (!cfg.serverAddr) {
-      throw new Error('还没有配置服务器：先在面板「自己的服务器」里填入 SSH 信息并点「一键部署」，或手动填写已有的 frps 地址')
+    if (cfg.tunnelMode === 'frp' && !cfg.serverAddr) {
+      throw new Error('还没有配置服务器：点右上角「部署服务器」一键部署 frps；没有服务器的用户可以切换为 Cloudflare 模式')
+    }
+    if (cfg.tunnelMode === 'cloudflare' && cfg.cloudflareToken && !cfg.cloudflareHostname) {
+      throw new Error('Named Tunnel 需要填写对外域名（cloudflareHostname），例如 dsh.example.com')
     }
     const subprocess = ctx.get('subprocess')
-    if (!subprocess) throw new Error('当前 profile 没有 subprocess 服务，无法启动 frpc')
+    if (!subprocess) throw new Error('当前 profile 没有 subprocess 服务，无法启动隧道进程')
     state.connecting = true
     state.error = null
     state.logs = ''
     try {
+      // Cloudflare 模式：cloudflared 指向门禁代理，其余链路完全复用
+      if (cfg.tunnelMode === 'cloudflare') {
+        await startCloudflare()
+        state.connected = true
+        state.updatedAt = Date.now()
+        return info()
+      }
       const localPort = await ensureProxy()
       const frpcPath = await resolveFrpc()
       state.frpcPath = frpcPath
@@ -936,6 +1146,7 @@ export function apply(ctx, rawConfig) {
       state.error = e?.message || String(e)
       state.connected = false
       await stopFrpc()
+      await stopCloudflare()
       stopProxy()
       throw e
     } finally {
@@ -946,8 +1157,10 @@ export function apply(ctx, rawConfig) {
 
   const disconnect = async () => {
     await stopFrpc()
+    await stopCloudflare()
     stopProxy()
     state.connected = false
+    state.cfUrl = ''
     state.updatedAt = Date.now()
     return info()
   }
@@ -955,15 +1168,22 @@ export function apply(ctx, rawConfig) {
   const renew = async () => {
     const wasConnected = state.connected
     state.token = newToken()
+    // 换链接会重建门禁代理，本地端口可能变化；隧道必须随之重建，
+    // 否则会把流量打到已经不存在的端口上（这条路径以前只在 frp 下"碰巧"没出问题）。
     if (wasConnected) {
-      stopProxy()
-      await ensureProxy()
+      await disconnect()
+      await connect()
     }
     state.updatedAt = Date.now()
     return info()
   }
 
-  const publicUrl = () => (cfg.serverAddr ? `http://${cfg.serverAddr}:${cfg.remotePort}/?token=${state.token}` : '')
+  const publicUrl = () => {
+    if (cfg.tunnelMode === 'cloudflare') {
+      return state.cfUrl ? `${state.cfUrl}/?token=${state.token}` : ''
+    }
+    return cfg.serverAddr ? `http://${cfg.serverAddr}:${cfg.remotePort}/?token=${state.token}` : ''
+  }
 
   // 二维码缓存：token 变化后 URL 变化，缓存键随之失效
   const qrStore = new Map()
@@ -1002,7 +1222,10 @@ export function apply(ctx, rawConfig) {
     ok: true,
     connected: state.connected,
     connecting: state.connecting,
-    configured: Boolean(cfg.serverAddr),
+    configured: cfg.tunnelMode === 'cloudflare'
+      ? (cfg.cloudflareToken ? Boolean(cfg.cloudflareHostname) : true)
+      : Boolean(cfg.serverAddr),
+    mode: cfg.tunnelMode,
     token: state.token,
     url: state.connected ? publicUrl() : '',
     qr: withImages ? await qrOf() : '',
@@ -1015,6 +1238,13 @@ export function apply(ctx, rawConfig) {
     access: state.access.slice(-12).reverse(),
     frpcPath: state.frpcPath,
     tomlPath: state.tomlPath,
+    cloudflare: {
+      kind: cfg.cloudflareToken ? 'named' : 'quick',
+      url: state.cfUrl,
+      hostname: cfg.cloudflareHostname,
+      hasToken: Boolean(cfg.cloudflareToken),
+      path: state.cfPath,
+    },
     server: { ...state.server },
     config: {
       serverAddr: cfg.serverAddr,
@@ -1032,6 +1262,9 @@ export function apply(ctx, rawConfig) {
       frpsVersion: cfg.frpsVersion,
       bindPort: cfg.bindPort,
       multiplex: cfg.multiplex,
+      tunnelMode: cfg.tunnelMode,
+      cloudflareHostname: cfg.cloudflareHostname,
+      cloudflaredPath: cfg.cloudflaredPath,
     },
   })
 
@@ -1109,12 +1342,19 @@ export function apply(ctx, rawConfig) {
     'serverAddr', 'serverPort', 'remotePort', 'frpsToken', 'tlsEnable', 'proxyName',
     'localPortStart', 'lanEnabled', 'lanPort', 'lanRequireToken', 'frpcPath', 'autoConnect',
     'sshHost', 'sshPort', 'sshUser', 'frpsVersion', 'bindPort', 'multiplex', 'frpsDownloadUrl',
+    'tunnelMode', 'cloudflaredPath', 'cloudflareToken', 'cloudflareHostname', 'cloudflaredDownloadUrl',
   ]
 
   const saveConfig = async (fields) => {
     const next = {}
     for (const k of CONFIG_KEYS) {
       if (Object.prototype.hasOwnProperty.call(fields, k)) next[k] = fields[k]
+    }
+    // 切换传输方式前先停掉当前隧道进程。
+    // 保存配置会让插件重启，新实例拿不到旧实例的进程句柄，
+    // 不停就会留下一个孤儿 cloudflared / frpc 继续占用隧道。
+    if (next.tunnelMode !== undefined && next.tunnelMode !== cfg.tunnelMode) {
+      try { await disconnect() } catch { /* 断开失败也要继续保存 */ }
     }
     const out = { ok: true, saved: Object.keys(next), passwordSaved: false, restarting: false }
     if (typeof fields.password === 'string' && fields.password !== '') {
@@ -1186,6 +1426,9 @@ export function apply(ctx, rawConfig) {
           lanPort: { type: 'number', description: 'configure：局域网端口' },
           lanRequireToken: { type: 'boolean', description: 'configure：局域网是否要求令牌' },
           port: { type: 'number', description: 'release_port：要释放的端口，默认取配置的局域网端口' },
+          tunnelMode: { type: 'string', enum: ['frp', 'cloudflare'], description: 'configure：传输方式；cloudflare 无需自建服务器' },
+          cloudflareHostname: { type: 'string', description: 'configure：Named Tunnel 的对外域名' },
+          cloudflareToken: { type: 'string', description: 'configure：Named Tunnel 的 token；留空 = Quick Tunnel' },
         },
         required: ['action'],
         additionalProperties: false,
@@ -1226,7 +1469,11 @@ export function apply(ctx, rawConfig) {
   if (cfg.lanEnabled) {
     void ensureProxy().catch((e) => { state.error = e?.message || String(e) })
   }
-  if (cfg.autoConnect && cfg.serverAddr) {
+  // Cloudflare 模式无需 serverAddr 即可自动连；frp 模式仍需先配置服务器
+  const autoTarget = cfg.tunnelMode === 'cloudflare'
+    ? (cfg.cloudflareToken ? Boolean(cfg.cloudflareHostname) : true)
+    : Boolean(cfg.serverAddr)
+  if (cfg.autoConnect && autoTarget) {
     void connect().catch((e) => {
       state.error = e?.message || String(e)
       console.error('[dsh-web-remote-owner] 自动连接失败:', state.error)

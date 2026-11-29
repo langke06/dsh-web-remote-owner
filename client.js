@@ -33,6 +33,23 @@ window.__ModuleLoader__.load({
       cardLogs: 'frpc 日志',
       qrTitle: '扫码打开', qrHint: '手机连同一网络后扫描',
       deployTitle: '部署 frps 服务端',
+      modeLabel: '传输方式',
+      modeFrp: '自建服务器（frp）',
+      modeCloudflare: 'Cloudflare 隧道（无需服务器）',
+      cfTitle: 'Cloudflare Tunnel 设置',
+      cfHint: '不需要自己的服务器：cloudflared 会主动连到 Cloudflare，把你的 DSH 暴露成一个公网 HTTPS 地址。令牌校验、Host 改写、WebSocket 转发全部复用现有链路。',
+      cfQuick: 'Quick Tunnel（零配置，随机域名）',
+      cfQuickHint: '免费、无需账号，几秒拿到 https://xxx.trycloudflare.com。地址和 token 每次重启都会变，需要重新扫码；Cloudflare 官方把它定位为测试用途（无可用性保证，约 200 并发的在途请求上限）。',
+      cfNamed: 'Named Tunnel（固定域名）',
+      cfNamedHint: '同样免费（额度充足），但需要一个托管在 Cloudflare 的域名。地址稳定，适合长期使用。',
+      cfHostname: '对外域名',
+      cfHostnamePh: 'dsh.example.com',
+      cfToken: 'Tunnel token',
+      cfTokenHint: '在 Cloudflare Zero Trust → Networks → Tunnels 创建隧道后获得的 token；留空则使用 Quick Tunnel。',
+      btnCfSettings: '隧道设置',
+      cfSave: '保存并应用',
+      cfSaved: '已保存，插件将重启并重新连接',
+      cfPrivacy: '流量会经过 Cloudflare（TLS 在边缘终止），Cloudflare 可看到内容并记录你的源 IP。操作自己的 DSH 属于可接受权衡，但请知悉。',
       deployHint: '填一台有公网 IP 的 Linux（Ubuntu/Debian/CentOS，需 root）。插件会装 frps、写配置、建 systemd 服务，并用 nginx 做单端口复用（安全组只需放行一个端口）。',
       fHost: '服务器地址', fSshPort: 'SSH 端口', fUser: '用户名', fPassword: '密码',
       fPasswordSet: '已保存（留空不改）', fPasswordUnset: '请填写',
@@ -73,6 +90,23 @@ window.__ModuleLoader__.load({
       cardLogs: 'frpc log',
       qrTitle: 'Scan to open', qrHint: 'Connect your phone to the same network and scan',
       deployTitle: 'Deploy frps server',
+      modeLabel: 'Transport',
+      modeFrp: 'Own server (frp)',
+      modeCloudflare: 'Cloudflare Tunnel (no server)',
+      cfTitle: 'Cloudflare Tunnel settings',
+      cfHint: 'No server needed: cloudflared dials out to Cloudflare and exposes this DSH on a public HTTPS URL. Token gate, Host rewrite and WebSocket forwarding all reuse the existing path.',
+      cfQuick: 'Quick Tunnel (zero config, random hostname)',
+      cfQuickHint: 'Free, no account, gives https://xxx.trycloudflare.com in seconds. Both the URL and token change on every restart, so you must rescan; Cloudflare positions this for testing (no uptime guarantee, ~200 in-flight request cap).',
+      cfNamed: 'Named Tunnel (stable hostname)',
+      cfNamedHint: 'Also free with generous quota, but requires a domain hosted on Cloudflare. Stable URL, suitable for long-term use.',
+      cfHostname: 'Public hostname',
+      cfHostnamePh: 'dsh.example.com',
+      cfToken: 'Tunnel token',
+      cfTokenHint: 'Token from Cloudflare Zero Trust → Networks → Tunnels. Leave blank to use a Quick Tunnel.',
+      btnCfSettings: 'Tunnel settings',
+      cfSave: 'Save and apply',
+      cfSaved: 'Saved; the plugin restarts and reconnects',
+      cfPrivacy: 'Traffic passes through Cloudflare (TLS terminates at the edge), so Cloudflare can see content and logs your source IP. Acceptable for your own DSH, but be aware.',
       deployHint: 'Enter a Linux host with a public IP (Ubuntu/Debian/CentOS, root). The plugin installs frps, writes its config, creates a systemd service, and sets up nginx single-port multiplexing so only one port must be opened.',
       fHost: 'Server address', fSshPort: 'SSH port', fUser: 'User', fPassword: 'Password',
       fPasswordSet: 'Saved (leave blank to keep)', fPasswordUnset: 'Required',
@@ -233,6 +267,7 @@ window.__ModuleLoader__.load({
         sshHost: '', sshPort: 22, sshUser: 'root', password: '',
         frpsVersion: '0.72.0', remotePort: 8129, bindPort: 7000, multiplex: true,
       })
+      const [cfForm, setCfForm] = useState({ named: false, hostname: '', token: '' })
 
       const load = useCallback(async () => {
         try {
@@ -247,6 +282,12 @@ window.__ModuleLoader__.load({
             remotePort: info.config.remotePort || f.remotePort,
             bindPort: info.config.bindPort || f.bindPort,
             multiplex: info.config.multiplex !== false,
+          }))
+          // token 不回填（敏感），只用已有状态判断 Quick / Named
+          setCfForm((f) => ({
+            named: f.named || Boolean(info.cloudflare?.hasToken),
+            hostname: f.hostname || info.config.cloudflareHostname || '',
+            token: f.token,
           }))
         } catch (e) { setMsg({ kind: 'err', text: e.message }) }
       }, [])
@@ -325,8 +366,23 @@ window.__ModuleLoader__.load({
         load()
       })
 
-      const startDeploy = async () => {
+      /** 保存 Cloudflare 设置：Named 需要域名 + token；清空则回到 Quick。 */
+      const saveCf = async () => {
         if (busy) return
+        setBusy('cf'); setMsg(null)
+        try {
+          await api('/web-remote-owner/save', {
+            cloudflareHostname: cfForm.named ? cfForm.hostname.trim() : '',
+            cloudflareToken: cfForm.named ? cfForm.token.trim() : '',
+          })
+          setMsg({ kind: 'ok', text: t('cfSaved') })
+          setTimeout(load, 2600)
+        } catch (e) {
+          setMsg({ kind: 'err', text: e.message })
+        } finally { setBusy('') }
+      }
+
+      const startDeploy = async () => {        if (busy) return
         setBusy('deploy'); setMsg({ kind: 'warn', text: t('deployRunning') })
         try {
           const r = await api('/web-remote-owner/server/deploy', serverForm)
@@ -341,6 +397,20 @@ window.__ModuleLoader__.load({
 
       const steps = d?.server?.steps || null
       const probe = d?.server?.probe || null
+      const isCf = (d?.mode || d?.config?.tunnelMode) === 'cloudflare'
+      const cf = d?.cloudflare || null
+
+      const switchMode = async (mode) => {
+        if (busy || !d || mode === (d.mode || d.config?.tunnelMode)) return
+        setBusy('mode'); setMsg(null)
+        try {
+          await api('/web-remote-owner/save', { tunnelMode: mode })
+          setMsg({ kind: 'ok', text: t('cfSaved') })
+          setTimeout(load, 2600)
+        } catch (e) {
+          setMsg({ kind: 'err', text: e.message })
+        } finally { setBusy('') }
+      }
 
       return h('div', { className: 'frpso' },
         h('style', null, CSS),
@@ -349,17 +419,33 @@ window.__ModuleLoader__.load({
             h('h2', null, t('title')),
             h('span', { className: 'frpso-sub' }, t('subtitle'))),
           h('div', { className: 'frpso-actions' },
-            h('button', { className: 'frpso-btn primary', onClick: () => { setModal({ kind: 'deploy' }); setMsg(null) } }, t('btnDeployTop')),
+            h('select', {
+              className: 'frpso-input',
+              style: { width: '210px' },
+              value: d?.mode || d?.config?.tunnelMode || 'frp',
+              disabled: Boolean(busy),
+              title: t('modeLabel'),
+              onChange: (e) => switchMode(e.target.value),
+            },
+            h('option', { value: 'frp' }, t('modeFrp')),
+            h('option', { value: 'cloudflare' }, t('modeCloudflare'))),
+            isCf
+              ? h('button', { className: 'frpso-btn primary', onClick: () => { setModal({ kind: 'cf' }); setMsg(null) } }, t('btnCfSettings'))
+              : h('button', { className: 'frpso-btn primary', onClick: () => { setModal({ kind: 'deploy' }); setMsg(null) } }, t('btnDeployTop')),
             h('button', { className: 'frpso-btn', onClick: () => { setMsg(null); load() } }, t('btnRefresh')))),
 
         h('div', { className: 'frpso-card' },
           h('div', { className: 'frpso-status' }, h('span', { className: `frpso-dot ${dot}` }), h('span', null, label)),
           d?.error ? h('div', { className: 'frpso-msg err' }, d.error) : null,
           h('div', { className: 'frpso-kv' },
-            h('span', { className: 'k' }, 'frps:'),
-            h('span', { className: 'v' }, d?.configured ? `${d.config.serverAddr}:${d.config.remotePort}` : t('none')),
+            h('span', { className: 'k' }, isCf ? 'Cloudflare:' : 'frps:'),
+            h('span', { className: 'v' },
+              isCf
+                ? (cf?.hasToken ? `named · ${cf.hostname || '-'}` : 'quick · 随机域名')
+                : (d?.configured ? `${d.config.serverAddr}:${d.config.remotePort}` : t('none'))),
             h('span', { className: 'k' }, 'proxy:'),
             h('span', { className: 'v' }, d?.tunnelPort ? String(d.tunnelPort) : '-')),
+          isCf && !cf?.hasToken ? h('div', { className: 'frpso-hint' }, t('cfQuickHint')) : null,
           h('div', { className: 'frpso-row' },
             connecting
               ? h('button', { className: 'frpso-btn', disabled: true }, t('busy'))
@@ -486,6 +572,48 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'n' }, s.name),
                 h('span', { className: 'd' }, s.detail || ''))))
               : h('div', { className: 'frpso-hint' }, t('stepsEmpty')))
+          : null,
+
+        // ---- Cloudflare 设置弹窗 ----
+        modal && modal.kind === 'cf'
+          ? h(Modal, { title: t('cfTitle'), onClose: () => setModal(null), wide: true },
+            h('div', { className: 'frpso-hint' }, t('cfHint')),
+            h('div', { className: 'frpso-row' },
+              h('button', {
+                className: 'frpso-btn' + (cfForm.named ? '' : ' primary'),
+                onClick: () => setCfForm({ ...cfForm, named: false }),
+              }, t('cfQuick')),
+              h('button', {
+                className: 'frpso-btn' + (cfForm.named ? ' primary' : ''),
+                onClick: () => setCfForm({ ...cfForm, named: true }),
+              }, t('cfNamed'))),
+            cfForm.named
+              ? h('div', null,
+                h('div', { className: 'frpso-hint' }, t('cfNamedHint')),
+                h('div', { className: 'frpso-row' },
+                  h(Field, { label: t('cfHostname') },
+                    h('input', { className: 'frpso-input', value: cfForm.hostname, placeholder: t('cfHostnamePh'),
+                      onChange: (e) => setCfForm({ ...cfForm, hostname: e.target.value }) })),
+                  h(Field, { label: t('cfToken') },
+                    h('input', { className: 'frpso-input mono', type: 'password', value: cfForm.token,
+                      onChange: (e) => setCfForm({ ...cfForm, token: e.target.value }) }))))
+              : h('div', null,
+                h('div', { className: 'frpso-hint' }, t('cfQuickHint')),
+                h('div', { className: 'frpso-row' },
+                  h(Field, { label: t('cfHostname') + '（Named 可选）' },
+                    h('input', { className: 'frpso-input', value: cfForm.hostname, placeholder: t('cfHostnamePh'),
+                      onChange: (e) => setCfForm({ ...cfForm, hostname: e.target.value }) })),
+                  h(Field, { label: t('cfToken') + '（Named 可选）' },
+                    h('input', { className: 'frpso-input mono', type: 'password', value: cfForm.token,
+                      onChange: (e) => setCfForm({ ...cfForm, token: e.target.value }) })))),
+            h('div', { className: 'frpso-hint' }, t('cfTokenHint')),
+            h('div', { className: 'frpso-hint' }, t('cfPrivacy')),
+            cf?.path ? h('div', { className: 'frpso-kv' },
+              h('span', { className: 'k' }, 'cloudflared:'),
+              h('span', { className: 'v' }, cf.path)) : null,
+            msg ? h('div', { className: `frpso-msg ${msg.kind}` }, msg.text) : null,
+            h('div', { className: 'frpso-row' },
+              h('button', { className: 'frpso-btn primary', disabled: Boolean(busy), onClick: saveCf }, t('cfSave'))))
           : null)
     }
 

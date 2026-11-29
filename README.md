@@ -19,9 +19,38 @@
 
 ## 三步上手
 
+面板顶部有一个**传输方式**下拉，决定走哪条路：
+
+| 传输方式 | 需要什么 | 地址 | 适合谁 |
+|---|---|---|---|
+| **自建服务器（frp）** | 一台公网 Linux | 固定 | 有服务器，要稳定和速度 |
+| **Cloudflare 隧道** | 什么都不需要 | Quick 每次变 / Named 固定 | 没有服务器，想几步就能用上 |
+
+### 路线 A：自建服务器（frp，默认）
+
 1. **点面板右上角「部署服务器」**——在一个弹窗里填公网 Linux 的 IP / SSH 端口 / 用户 / root 密码，先点「测试连接」确认。
 2. 同一个弹窗里点「开始部署」。插件会：装 frps → 写 `/etc/frp/frps.toml` → 建 `frps.service`（开机自启）→ 配 nginx 单端口复用（`ssl_preread`，安全组只需放行一个端口）。**安装日志在弹窗里逐步滚出来**。改写前都先备份，遇到已有 nginx 配置监听同端口会**跳过写入**而不是覆盖。
 3. 部署成功后自动回填隧道参数并连上。面板出现带 token 的公网链接，点「显示二维码」用手机扫。
+
+### 路线 B：Cloudflare 隧道（无需服务器）
+
+1. 顶部下拉切到 **Cloudflare 隧道**，点旁边的「隧道设置」。
+2. 什么都不填直接保存 = **Quick Tunnel**：插件自动下载 `cloudflared`（约 55MB，镜像加速），几秒后拿到 `https://xxx.trycloudflare.com`。
+3. 想固定域名就选 **Named Tunnel**，填 Cloudflare Zero Trust 里创建隧道时给的 token 和你的域名。
+
+#### Quick Tunnel 的真实限制（Cloudflare 官方口径）
+
+| 项目 | 情况 |
+|---|---|
+| 费用 / 账号 | 免费、**无需账号** |
+| 域名 | 随机 `*.trycloudflare.com`，**每次重启都变**（token 也变，需重新扫码） |
+| 稳定性 | 官方定位「测试用途，无 SLA」 |
+| 并发 | 约 **200 个在途请求**上限，超了 429 |
+| **SSE** | ❌ **不支持**（边缘会缓冲 `text/event-stream`） |
+| **WebSocket** | ✅ **支持**（本项目实测 `/api/remote.mux` 返回 `101`） |
+| 隐私 | 流量经过 Cloudflare（TLS 在边缘终止），CF 可看到内容并记录源 IP |
+
+> 我们能安全用 Quick Tunnel，是因为 DSH 的实时通道走 WebSocket 而不是 SSE —— 这个限制恰好打不到我们。但如果你后续给 DSH 接了什么依赖 SSE 的插件，Cloudflare 模式会受影响。
 
 同一 WiFi 想直连，打开「局域网直连」；面板只列地址，点某个地址的「二维码」在弹窗里扫码，不占版面。
 
@@ -65,7 +94,16 @@
 
 ## 配置项（`cordis.patch.yml` 的 config 段；面板保存的值优先级更高）
 
-### 隧道
+### 传输方式
+| 参数 | 默认 | 说明 |
+|---|---|---|
+| `tunnelMode` | `frp` | `frp`（自建服务器）或 `cloudflare`（Cloudflare Tunnel） |
+| `cloudflareToken` | `''` | Named Tunnel 的 token；**留空 = Quick Tunnel** |
+| `cloudflareHostname` | `''` | Named Tunnel 的对外域名，如 `dsh.example.com` |
+| `cloudflaredPath` | `''` | 留空自动探测 PATH / `~/.dsh/tools/cloudflared`，找不到就下载 |
+| `cloudflaredDownloadUrl` | `''` | 自定义 cloudflared 下载地址（内网/自建镜像） |
+
+### 隧道（frp）
 | 参数 | 默认 | 说明 |
 |---|---|---|
 | `serverAddr` | `''` | frps 地址，**留空 = 未配置** |
@@ -74,7 +112,7 @@
 | `frpsToken` | `''` | frps 的 `auth.token` |
 | `tlsEnable` | `true` | 隧道 TLS（复用模式必须开） |
 | `proxyName` | `dsh-web` | frps 上的代理名，多机共用需不同 |
-| `autoConnect` | `true` | 有 `serverAddr` 时加载即连接 |
+| `autoConnect` | `true` | 配置完整时加载即连接 |
 
 ### 局域网
 | 参数 | 默认 | 说明 |

@@ -8,7 +8,18 @@
     - id: web-remote-owner
       name: 'dsh-web-remote-owner'
       config:
-        # ── 隧道（留空 = 尚未配置，面板会引导一键部署）──
+        # ── 传输方式 ──
+        # 'frp'         = 用自己的公网服务器（最快、地址固定）
+        # 'cloudflare'  = Cloudflare Tunnel（无需服务器，cloudflared 自动下载）
+        tunnelMode: 'frp'
+        # ── Cloudflare 隧道（tunnelMode: cloudflare 时生效）──
+        # 留空 token = Quick Tunnel：零账号、随机 *.trycloudflare.com，地址重启会变
+        cloudflareToken: ''
+        # Named Tunnel 的对外域名，例如 dsh.example.com（填了 token 才需要）
+        cloudflareHostname: ''
+        cloudflaredPath: ''
+        cloudflaredDownloadUrl: ''
+        # ── 隧道（frp，留空 = 尚未配置，面板会引导一键部署）──
         serverAddr: ''
         serverPort: 8129
         remotePort: 8129
