@@ -1309,6 +1309,9 @@ export function apply(ctx, rawConfig) {
       '',
       `👉 [点击打开 DSH](${url})`,
       '',
+      '复制链接（长按选择或点复制）：',
+      '`' + url + '`',
+      '',
       `- 方式：${modeLabel}`,
       `- 时间：${new Date().toLocaleString('zh-CN', { hour12: false })}`,
     ]
@@ -1316,7 +1319,11 @@ export function apply(ctx, rawConfig) {
       // 按可达性排序，只放最可能连得上的两个，避免虚拟网卡噪音
       const lan = rankLanLinks(state.lanLinks).slice(0, 2)
       lines.push('', '**局域网**（同一 WiFi 可用）')
-      for (const l of lan) lines.push(`- ${l.name}：[${l.address}:${state.lanPort || ''}](${l.url})`)
+      for (const l of lan) {
+        lines.push(`- ${l.name} · ${l.address}:${state.lanPort || ''}`)
+        // 同样给出超链接 + 可复制两种形态
+        lines.push(`  [打开](${l.url}) · \`${l.url}\``)
+      }
     }
     lines.push('', '> 令牌是访问唯一凭据，请勿转发给他人。')
     return { title: finalTitle, markdown: lines.join('\n') }
