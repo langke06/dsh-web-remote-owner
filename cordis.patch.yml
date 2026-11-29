@@ -1,0 +1,37 @@
+# dsh-web-remote-owner — 自部署远程访问
+#
+# 出厂默认全部留空：装上后请在侧栏「远程访问」面板中完成自己的部署，
+# 面板会把配置写进本 profile 的用户配置层（不改动本文件）。
+#
+# 如果你想直接写死默认值，可在下面的 config 中填写；面板保存的值优先级更高。
+- insert:
+    - id: web-remote-owner
+      name: 'dsh-web-remote-owner'
+      config:
+        # ── 隧道（留空 = 尚未配置，面板会引导一键部署）──
+        serverAddr: ''
+        serverPort: 8129
+        remotePort: 8129
+        frpsToken: ''
+        tlsEnable: true
+        proxyName: 'dsh-web'
+        # 配置好 serverAddr 后自动连接隧道；显式改成 false 可关闭
+        autoConnect: true
+        # ── 本地门禁代理 ──
+        localPortStart: 3090
+        # ── 局域网直连（不经过公网，同 WiFi 可访问）──
+        lanEnabled: false
+        lanPort: 3095
+        # 局域网是否也要求令牌。关闭后同网段任何人可直接打开（面板会红色警示）
+        lanRequireToken: true
+        # ── frpc ──
+        frpcPath: ''
+        # ── 服务端部署（SSH，密码存在 credentials，不写这里）──
+        sshHost: ''
+        sshPort: 22
+        sshUser: 'root'
+        frpsVersion: '0.72.0'
+        bindPort: 7000
+        # 单端口复用：nginx ssl_preread 分流，安全组只需放行 remotePort
+        multiplex: true
+        frpsDownloadUrl: ''

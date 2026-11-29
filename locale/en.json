@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Remote public access",
+    "description": "Open this Desktop DSH from your phone or any external network over an frp tunnel. The plugin runs a token-gated local proxy and registers its own owner authentication provider, so tunneled requests enter the DSH web app with owner identity instead of the desktop-only Electron credential that blocks other clients. The sidebar panel 'Remote access' shows the public link with token, a QR code to scan on the phone, and connect/disconnect and renew-link controls. The access token rotates on every DSH restart, so always take the link from the panel. The public entry is a single port shared by tunnel and browser traffic (nginx ssl_preread on the frps server); the frps server must already be deployed, e.g. with dsh-frps-manager."
+  }
+}

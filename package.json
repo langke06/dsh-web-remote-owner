@@ -1,0 +1,61 @@
+{
+  "name": "dsh-web-remote-owner",
+  "version": "0.1.0",
+  "description": "自部署远程访问插件（桌面版可用）：token 门禁代理 + owner 认证 Provider + frpc 隧道 + 局域网直连 + SSH 一键部署 frps。",
+  "type": "module",
+  "engines": {
+    "dsh": "^0.2.3-alpha.2"
+  },
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "remote",
+    "frp",
+    "frps",
+    "tunnel",
+    "lan"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/langke06/dsh-web-remote-owner.git"
+  },
+  "homepage": "https://github.com/langke06/dsh-web-remote-owner#readme",
+  "bugs": {
+    "url": "https://github.com/langke06/dsh-web-remote-owner/issues"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "ssh2": "^1.17.0"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  },
+  "license": "MIT"
+}

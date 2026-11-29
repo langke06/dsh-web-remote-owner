@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "远程公网访问",
+    "description": "让手机或外网通过 frp 隧道打开这个桌面版 DSH。插件内置 token 门禁的本地代理，并注册自己的 owner 认证 Provider，让隧道里的请求以 owner 身份进入 DSH 网页——绕开桌面版只认 Electron 内部凭据、外部请求一律 401/403 的限制。入口：DSH 侧栏「远程访问」面板——显示带 token 的公网链接、供手机扫码的二维码，以及连接/断开、换链接按钮。token 每次重启 DSH 都会更换，链接请始终从面板获取。公网入口为单端口复用（服务器侧 nginx ssl_preread，隧道与网页共用一个端口）；服务器需已部署 frps（可用 dsh-frps-manager 插件一键部署）。"
+  }
+}
