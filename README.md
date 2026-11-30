@@ -23,6 +23,29 @@ dsh-web-remote-owner@x 与 DSH 0.2.2-rc.5 不兼容（要求 engines.dsh ^0.2.3-
 npm i -g @deepseek-ai/dsh@alpha    # 0.2.3-alpha.3
 ```
 
+### 桌面版用户：切到 Nightly 通道就能装
+
+**桌面版本身可以做到和作者一样的效果**（装在桌面版里、把桌面版开到公网）。前提是桌面版内核 ≥ 0.2.3-alpha.2。
+
+判断方法：看安装目录里 `resources/app.asar` 内 `package.json` 的 `version`，或桌面版「关于」。
+
+官网下载的安装包默认是 **stable 通道**（内核 0.2.2-rc.5，装不了）。切到 **Nightly（开发版）** 即可拿到 0.2.3-alpha.x：
+
+1. 桌面版「设置 → 关于 / 更新」，把更新通道改为 **开发版 / Nightly**；
+2. 检查更新 → 重启升级到 0.2.3-alpha.x；
+3. 再安装本插件。
+
+找不到入口时，直接改设置文件再检查更新：
+
+```jsonc
+// %APPDATA%\@deepseek-ai\dsh-desktop\desktop\settings.json
+{ "updates": { "allowTestAuthPopupWindow": false }, "channel": "nightly" }
+```
+
+内置的通道优先级是「用户设置 > 安装包自带」（`packagedChannel` 是 `app.asar` 里 `dshDesktopUpdateChannel` 的值，官方 stable 包为 `stable`）。
+
+> Nightly 是开发通道，官方明确会有破坏性变更。升上去之后版本号会继续往前走，属于正常现象。
+
 ### 0.2.2-rc.5 的 `dsh web`：原生就能对外访问（已实测）
 
 **`dsh web`（服务端形态）本来就有外部访问能力，不需要本插件。** 桌面版才需要，因为 Electron 只认自己的私有凭据。
