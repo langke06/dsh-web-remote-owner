@@ -2,6 +2,65 @@
 
 自部署型远程访问插件：用自己的服务器，把桌面版 DSH 开到公网，也支持同一 WiFi 下直连。
 
+## 版本要求（先看这个）
+
+| 你的 DSH | 能否用本插件 | 建议 |
+|---|---|---|
+| 桌面版 / CLI **≥ 0.2.3-alpha.2** | ✅ 可以 | 装插件 |
+| CLI **0.2.2-rc.5**（当前 npm `latest`） | ❌ 装不上 | **不需要装**，用下面的原生方式 |
+
+装 0.2.2-rc.5 时会报：
+
+```
+dsh-web-remote-owner@x 与 DSH 0.2.2-rc.5 不兼容（要求 engines.dsh ^0.2.3-alpha.2）
+```
+
+**这不是误报，也不是配置问题。** 0.2.2-rc.5 里的 `connection.admit()` 硬编码只认自带的 browserAuth——**没有 Provider 注册表**，`connection.authentication` 是 0.2.3 才引入的。插件无法在那个版本注入自己的凭据校验器，所以根本跑不起来。`engines.dsh` 触发拦截，是在保护你。
+
+升级到 alpha 通道即可：
+
+```bash
+npm i -g @deepseek-ai/dsh@alpha    # 0.2.3-alpha.3
+```
+
+### 0.2.2-rc.5 的 `dsh web`：原生就能对外访问（已实测）
+
+**`dsh web`（服务端形态）本来就有外部访问能力，不需要本插件。** 桌面版才需要，因为 Electron 只认自己的私有凭据。
+
+```bash
+dsh web --no-open --port 3080 \
+  --trusted-host 106.14.142.79:8129 \
+  --public-url http://106.14.142.79:8129/
+```
+
+- frpc 的 `remote_port 8129` → 本地 `3080`
+- 启动会打印 `http://…/?token=xxxx`，**用它访问一次**
+- 之后直接用干净地址 `http://106.14.142.79:8129/` 即可
+
+实测链路（0.2.2-rc.5）：
+
+```
+无 Cookie          401  dsh web authentication required…
+带 ?token=         303  Set-Cookie: dsh-auth-…  Max-Age=2592000（30 天，签名密钥存在 credentials 里）
+带 Cookie          200  41448 字节（完整首页）
+重启后（launch token 已变）+ 旧 Cookie   200   ← 关键
+```
+
+也就是说：**访问一次 token 链接后，干净地址在 Cookie 有效期内（默认 30 天）一直可用，重启 DSH 也不受影响**。这比"固定 token"更适合做 APK / 书签——URL 里根本没有凭据。
+
+想延长有效期，在 web profile 的 patch 里调大 `connection` 的 `cookieMaxAgeDays`：
+
+```yaml
+- id: connection
+  config:
+    cookieMaxAgeDays: 3650
+```
+
+两个注意点：
+
+- Cookie **绑定 authority**：`--trusted-host` 必须与外部访问的 `host:port` 完全一致（`106.14.142.79:8129`），否则校验不过。
+- Cookie 失效后（30 天到期、清了 App 数据、换了 authority）会回到 401，重新打开一次新的 token 链接即可。
+
 ## 给别人用的正确形态
 
 这不是「托管服务」，也不是「分享一个链接」。它是一套**让每个人在自己的机器 + 自己的服务器上跑起来**的工具：
