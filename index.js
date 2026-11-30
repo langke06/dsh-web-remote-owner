@@ -645,12 +645,33 @@ export function apply(ctx, rawConfig) {
       return out
     }
 
-    const record = (req) => {
+    /**
+     * 转发前剥掉 token 查询参数。
+     *
+     * DSH 自带的 token 认证器会截获**任意** `/?token=`（不只是它自己的入口地址），
+     * 用 DSH 的 launch token 去校验；我们的令牌当然对不上，于是返回
+     * "dsh web authentication required; reopen the URL printed by dsh web."
+     *
+     * 触发条件：App 每次都打开带 token 的链接，而浏览器已经有我们的 Cookie
+     * —— 此时走 cookie 分支，若不剥离就会把 ?token= 原样送给 DSH 而被拒。
+     * 表现就是「重装能开、开两次后报错」。
+     */
+    const stripTokenParam = (rawUrl) => {
+      try {
+        const u = new URL(rawUrl || '/', 'http://placeholder')
+        if (!u.searchParams.has('token')) return rawUrl
+        u.searchParams.delete('token')
+        return u.pathname + (u.search || '')
+      } catch { return rawUrl }
+    }
+
+    const record = (req, pathOverride) => {
       state.access.push({
         at: new Date().toISOString().slice(5, 19).replace('T', ' '),
         ip: String(req.socket?.remoteAddress || '').replace(/^::ffff:/, ''),
         ua: String(req.headers['user-agent'] || '').slice(0, 90),
-        path: String(req.url || '/').slice(0, 90),
+        // 记录里不要留下令牌
+        path: String(pathOverride || req.url || '/').slice(0, 90),
       })
       if (state.access.length > 40) state.access.shift()
     }
@@ -680,7 +701,7 @@ export function apply(ctx, rawConfig) {
         res.end(denied)
         return
       }
-      record(req)
+      record(req, stripTokenParam(req.url))
 
       const upstream = new URL(state.targetOrigin)
       const inject = verdict === 'anon' || verdict === 'query' || PUBLIC_ASSETS.has(target.pathname)
@@ -689,7 +710,8 @@ export function apply(ctx, rawConfig) {
         host: upstream.hostname,
         port: Number(upstream.port) || 80,
         method: req.method,
-        path: req.url,
+        // 必须剥离 token，否则会被 DSH 自带认证器截获并拒绝
+        path: stripTokenParam(req.url),
         headers,
         agent: false,
       }, (upRes) => {
@@ -713,12 +735,12 @@ export function apply(ctx, rawConfig) {
         socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n')
         return
       }
-      record(req)
+      record(req, stripTokenParam(req.url))
       const inject = verdict === 'anon' || verdict === 'query'
       const headers = rewrite(req.headers, inject, true)
       const upstream = new URL(state.targetOrigin)
       const up = net.connect(Number(upstream.port) || 80, upstream.hostname, () => {
-        let raw = `${req.method} ${req.url || '/'} HTTP/1.1\r\n`
+        let raw = `${req.method} ${stripTokenParam(req.url) || '/'} HTTP/1.1\r\n`
         for (const [k, v] of Object.entries(headers)) {
           if (v === undefined) continue
           for (const item of Array.isArray(v) ? v : [v]) raw += `${k}: ${item}\r\n`
